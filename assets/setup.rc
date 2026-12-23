@@ -1,0 +1,30 @@
+1 ICON "frameguard.ico"
+1 24 "setup.manifest"
+
+1 VERSIONINFO
+FILEVERSION     0,1,0,0
+PRODUCTVERSION  0,1,0,0
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x2L
+FILEOS          0x40004L
+FILETYPE        0x1L
+FILESUBTYPE     0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName",      "FrameGuard"
+            VALUE "FileDescription",  "FrameGuard v0.1.0 (beta) Setup & Uninstaller"
+            VALUE "FileVersion",      "0.1.0 (beta)"
+            VALUE "InternalName",     "FrameGuard-Setup-0.1.0-beta.exe"
+            VALUE "OriginalFilename", "FrameGuard-Setup-0.1.0-beta.exe"
+            VALUE "ProductName",      "FrameGuard"
+            VALUE "ProductVersion",   "v0.1.0 (beta)"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

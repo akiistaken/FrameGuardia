@@ -1,0 +1,18 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# Release / distribution binaries
+/dist/
+
+# Local tooling / editor caches
+/.codegraph/
+/.impeccable/
+.vscode/
+.idea/
+
+# OS & logs
+*.log
+.DS_Store
+Thumbs.db
