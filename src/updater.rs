@@ -1,5 +1,5 @@
 //! Zero-dependency native WinHTTP GitHub Releases in-app updater.
-//! Checks `akiistaken/FrameGuard` on GitHub for newer releases, streams the installer
+//! Checks `akiistaken/FrameGuardia` on GitHub for newer releases, streams the installer
 //! or portable binary with live progress, verifies PE signature, and launches cleanly.
 
 use crate::engine::ToastPayload;
@@ -19,10 +19,10 @@ use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_SHOWNORMAL, WM_APP};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const REPO_SLUG: &str = "akiistaken/FrameGuard";
-pub const REPO_RELEASES_URL: &str = "https://github.com/akiistaken/FrameGuard/releases";
-const API_LATEST_URL: &str = "https://api.github.com/repos/akiistaken/FrameGuard/releases/latest";
-const API_LIST_URL: &str = "https://api.github.com/repos/akiistaken/FrameGuard/releases?per_page=1";
+pub const REPO_SLUG: &str = "akiistaken/FrameGuardia";
+pub const REPO_RELEASES_URL: &str = "https://github.com/akiistaken/FrameGuardia/releases";
+const API_LATEST_URL: &str = "https://api.github.com/repos/akiistaken/FrameGuardia/releases/latest";
+const API_LIST_URL: &str = "https://api.github.com/repos/akiistaken/FrameGuardia/releases?per_page=1";
 
 /// Posted to host HWND when update state changes (`wparam == 1` requests clean app exit for installer).
 pub const WM_UPDATER_EVENT: u32 = WM_APP + 30;

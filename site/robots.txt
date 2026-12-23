@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://akiistaken.github.io/FrameGuard/sitemap.xml
+Sitemap: https://akiistaken.github.io/FrameGuardia/sitemap.xml

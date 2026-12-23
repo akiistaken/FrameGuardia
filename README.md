@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://akiistaken.github.io/FrameGuard/"><img src="https://img.shields.io/badge/Website-akiistaken.github.io%2FFrameGuard-16C784?style=flat-square&logo=googlechrome&logoColor=white&labelColor=131417" alt="FrameGuardia Website" /></a>
+  <a href="https://akiistaken.github.io/FrameGuardia/"><img src="https://img.shields.io/badge/Website-akiistaken.github.io%2FFrameGuardia-16C784?style=flat-square&logo=googlechrome&logoColor=white&labelColor=131417" alt="FrameGuardia Website" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-Edition%202024-16C784?style=flat-square&logo=rust&logoColor=white&labelColor=131417" alt="Rust Edition 2024" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-38BDF8?style=flat-square&logo=windows&logoColor=white&labelColor=131417" alt="Windows 10 / 11" />
   <img src="https://img.shields.io/badge/Version-v0.3.0%20(Beta)-16C784?style=flat-square&labelColor=131417" alt="Version v0.3.0 (Beta)" />
@@ -14,10 +14,10 @@
 <p align="center">
   <strong>Universal, anti-cheat-safe Rust thermal &amp; CPU bottleneck controller for PC gaming.</strong><br />
   Stabilize frametimes, eliminate thermal throttling spikes, tame background hogs, and monitor live ETW DXGI metrics — all in a zero-bloat native Win32 app that idles at <code>&lt; 1 MB</code> RAM in your system tray.<br />
-  <a href="https://akiistaken.github.io/FrameGuard/"><strong>Website &amp; Downloads</strong></a> ·
-  <a href="https://akiistaken.github.io/FrameGuard/anti-cheat-safety/">Anti-Cheat Safety</a> ·
-  <a href="https://akiistaken.github.io/FrameGuard/supported-games/">Supported Games</a> ·
-  <a href="https://akiistaken.github.io/FrameGuard/guides/cpu-thermal-throttling/">Thermal Guide</a>
+  <a href="https://akiistaken.github.io/FrameGuardia/"><strong>Website &amp; Downloads</strong></a> ·
+  <a href="https://akiistaken.github.io/FrameGuardia/anti-cheat-safety/">Anti-Cheat Safety</a> ·
+  <a href="https://akiistaken.github.io/FrameGuardia/supported-games/">Supported Games</a> ·
+  <a href="https://akiistaken.github.io/FrameGuardia/guides/cpu-thermal-throttling/">Thermal Guide</a>
 </p>
 
 ---
@@ -86,7 +86,7 @@ Modern gaming laptops and desktops frequently suffer from **CPU boost spikes ste
 ## Quick Start
 
 ### Option 1 — Self-Contained Native Installer (Recommended)
-Download and run `FrameGuardia-Setup-0.3.0-beta.exe` from [GitHub Releases](https://github.com/akiistaken/FrameGuard/releases) (or the local `dist/` folder). The native Setup Wizard can automatically:
+Download and run `FrameGuardia-Setup-0.3.0-beta.exe` from [GitHub Releases](https://github.com/akiistaken/FrameGuardia/releases) (or the local `dist/` folder). The native Setup Wizard can automatically:
 1. Install FrameGuardia to `C:\Program Files\FrameGuardia`
 2. Create the **`FrameGuardia Cool & Steady`** Windows power plan
 3. Register a zero-UAC silent Admin logon task (`FrameGuardia_AutoStart`)

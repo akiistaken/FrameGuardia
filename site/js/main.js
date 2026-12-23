@@ -21,7 +21,7 @@
   /* ------------------------------------------------------------------------
      2. GitHub Latest Release Resolver (Enhances static fallback download CTA)
      ------------------------------------------------------------------------ */
-  const REPO_API = "https://api.github.com/repos/akiistaken/FrameGuard/releases/latest";
+  const REPO_API = "https://api.github.com/repos/akiistaken/FrameGuardia/releases/latest";
   const downloadLinks = document.querySelectorAll("[data-release-download]");
   const versionBadges = document.querySelectorAll("[data-release-version]");
 
