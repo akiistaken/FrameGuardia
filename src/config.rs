@@ -611,11 +611,8 @@ impl AppConfig {
 
     pub fn save(&self) -> Result<(), String> {
         let path = Self::config_path();
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(&path, json).map_err(|e| e.to_string())
+        crate::journal::atomic_write_file(&path, json.as_bytes())
     }
 
     pub fn match_profile(&self, exe_name: &str) -> Option<&GameProfile> {

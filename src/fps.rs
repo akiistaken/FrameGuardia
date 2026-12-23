@@ -574,10 +574,16 @@ impl FpsMonitor {
             self.smooth_render_ms = 0.0;
             self.smooth_input_ms = 0.0;
             self.cached = FrameMetrics::default();
-            // Dynamically update kernel-level PID filter on the live ETW session
-            let hval = SESSION_HANDLE_VAL.load(Ordering::Relaxed);
-            if self.active && hval != 0 && FILTERED_PID.load(Ordering::Relaxed) != target {
-                let _ = apply_etw_providers(CONTROLTRACE_HANDLE { Value: hval }, target);
+        }
+        // Reconcile kernel-level PID filter unconditionally on every tick while active so
+        // any race during ETW startup (when SESSION_HANDLE_VAL was briefly 0) self-heals
+        // on the next tick instead of staying pinned to a stale PID.
+        let hval = SESSION_HANDLE_VAL.load(Ordering::Relaxed);
+        if self.active && hval != 0 && FILTERED_PID.load(Ordering::Relaxed) != target {
+            if let Err(err) = apply_etw_providers(CONTROLTRACE_HANDLE { Value: hval }, target) {
+                if let Ok(mut g) = LAST_ERROR.lock() {
+                    *g = Some(err);
+                }
             }
         }
 

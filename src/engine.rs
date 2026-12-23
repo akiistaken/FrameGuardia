@@ -4,6 +4,7 @@ use crate::config::{
 };
 use crate::fps::FpsMonitor;
 use crate::journal::SessionJournal;
+use crate::logger::RollingLogger;
 use crate::ping::PingMonitor;
 use crate::power::{cpu_ceiling_scale, CpuCeilingScale, PowerManager};
 use crate::sessions::{ActiveSessionTracker, SessionStore};
@@ -77,6 +78,7 @@ pub struct FrameGuardiaEngine {
     cool_recovery_ticks: u32,
     pub history: VecDeque<HistoryPoint>,
     pub logs: VecDeque<LogEntry>,
+    file_logger: RollingLogger,
     pub sessions: SessionStore,
     active_session: Option<ActiveSessionTracker>,
     pub health_audit: Vec<HealthCheckItem>,
@@ -124,11 +126,16 @@ impl FrameGuardiaEngine {
             cool_recovery_ticks: 0,
             history: VecDeque::with_capacity(64),
             logs: VecDeque::with_capacity(84),
+            file_logger: RollingLogger::new(),
             sessions,
             active_session: None,
             health_audit,
             async_logs: Arc::new(Mutex::new(Vec::new())),
         };
+
+        engine
+            .file_logger
+            .write_session_banner(env!("CARGO_PKG_VERSION"));
 
         engine.log(
             "info",
@@ -166,10 +173,19 @@ impl FrameGuardiaEngine {
             let prof = initial_prof_id
                 .as_deref()
                 .and_then(|id| engine.config.games.iter().find(|p| p.id == id));
-            let target = engine.config.effective_cpu_mhz(prof);
+            let target = engine.effective_desired_cap(prof, engine.last_snapshot.on_ac_power);
             engine.log(
                 "ok",
-                format!("{} already running (PID {}) — auto-engaging full optimization suite", g.name, g.pid),
+                format!(
+                    "{} already running (PID {}) — auto-engaging full optimization suite{}",
+                    g.name,
+                    g.pid,
+                    if !engine.last_snapshot.on_ac_power {
+                        format!(" [Battery Guard {target} MHz]")
+                    } else {
+                        String::new()
+                    }
+                ),
             );
             engine.active_session = Some(ActiveSessionTracker::start(
                 g.name.clone(),
@@ -181,6 +197,49 @@ impl FrameGuardiaEngine {
             engine.sync_overlay_collectors();
         }
         engine
+    }
+
+    /// Computes the desired CPU ceiling in MHz for the active profile and power source.
+    /// On battery power, enforces the thermal/battery safety cap even for uncapped `cpu_bound` games.
+    fn effective_desired_cap(&self, prof: Option<&GameProfile>, on_ac: bool) -> u32 {
+        if !on_ac {
+            return self.config.step_down_floor_mhz.clamp(2200, 3200);
+        }
+        self.config.effective_cpu_mhz(prof)
+    }
+
+    /// Finalizes and persists any active gaming session tracker (if it meets the minimum duration).
+    fn finalize_active_session(&mut self) {
+        if let Some(tracker) = self.active_session.take() {
+            if let Some(rec) = tracker.finish_auto() {
+                let msg = if rec.avg_fps > 0.5 {
+                    format!(
+                        "Session saved: {} ({}m {:02}s · Avg {:.0} FPS · 1%L {:.0} · 0.1%L {:.0} · Stutters {} · Peak {}°C · {} · {})",
+                        rec.game_name,
+                        rec.duration_secs / 60,
+                        rec.duration_secs % 60,
+                        rec.avg_fps,
+                        rec.avg_1_low,
+                        rec.avg_0_1_low,
+                        rec.stutters,
+                        rec.peak_gpu_temp_c,
+                        rec.present_mode,
+                        rec.dominant_bottleneck,
+                    )
+                } else {
+                    format!(
+                        "Session saved: {} ({}m {:02}s · Peak {}°C · {})",
+                        rec.game_name,
+                        rec.duration_secs / 60,
+                        rec.duration_secs % 60,
+                        rec.peak_gpu_temp_c,
+                        rec.dominant_bottleneck,
+                    )
+                };
+                self.sessions.push(rec);
+                self.log("ok", msg);
+            }
+        }
     }
 
     pub fn hardware(&self) -> &HardwareInfo {
@@ -337,6 +396,7 @@ impl FrameGuardiaEngine {
 
     pub fn log(&mut self, level: &str, message: impl Into<String>) {
         let msg = message.into();
+        self.file_logger.append(level, &msg);
         let now = local_hms();
         self.logs.push_back(LogEntry {
             time: now,
@@ -430,6 +490,7 @@ impl FrameGuardiaEngine {
 
     pub fn sync_overlay_collectors(&mut self) {
         let ov_vis = self.should_show_overlay();
+        let game_running = self.last_snapshot.active_game.is_some();
         let wants_frame_metrics = {
             let m = &self.config.overlay.metrics;
             ov_vis
@@ -442,15 +503,16 @@ impl FrameGuardiaEngine {
                     || m.render_latency
                     || m.input_latency)
         };
+        let needs_etw = game_running || wants_frame_metrics;
         let want_ping = ov_vis && self.config.overlay.metrics.network_ping;
-        if wants_frame_metrics && !self.monitor.hw.is_elevated && !self.etw_admin_warned {
+        if needs_etw && !self.monitor.hw.is_elevated && !self.etw_admin_warned {
             self.etw_admin_warned = true;
             self.log(
                 "warn",
-                "FPS/Frametime/Latency overlay requires Administrator mode (ETW)",
+                "FPS/Frametime/Session ETW telemetry requires Administrator mode",
             );
         }
-        let want_etw = wants_frame_metrics && self.monitor.hw.is_elevated;
+        let want_etw = needs_etw && self.monitor.hw.is_elevated;
         let game_pid = self.last_snapshot.active_game.as_ref().map(|g| g.pid);
         self.fps_monitor.set_enabled(want_etw, game_pid);
         if let Some(err) = self.fps_monitor.take_error() {
@@ -496,7 +558,7 @@ impl FrameGuardiaEngine {
             let prof = matched_profile_id
                 .as_deref()
                 .and_then(|id| self.config.games.iter().find(|g| g.id == id));
-            let target = self.config.effective_cpu_mhz(prof);
+            let target = self.effective_desired_cap(prof, snap.on_ac_power);
             self.current_effective_cap_mhz = target;
             self.cool_recovery_ticks = 0;
 
@@ -514,7 +576,14 @@ impl FrameGuardiaEngine {
             };
             self.log(
                 "ok",
-                format!("{gname}{tag} detected (PID {gpid}) — engaging Gaming Mode"),
+                format!(
+                    "{gname}{tag} detected (PID {gpid}) — engaging Gaming Mode{}",
+                    if !snap.on_ac_power {
+                        format!(" [Battery Guard {target} MHz]")
+                    } else {
+                        String::new()
+                    }
+                ),
             );
             self.active_session = Some(ActiveSessionTracker::start(
                 gname.to_string(),
@@ -555,31 +624,7 @@ impl FrameGuardiaEngine {
             if self.config.crosshair.visibility == OverlayVisibility::GamingOnly {
                 self.crosshair_manual_toggle = None;
             }
-            if let Some(tracker) = self.active_session.take() {
-                if let Some(rec) = tracker.finish_auto() {
-                    let msg = if rec.avg_fps > 0.5 {
-                        format!(
-                            "Session saved: {} ({}m {:02}s · Avg {:.0} FPS · 1%L {:.0} · Peak {}°C)",
-                            rec.game_name,
-                            rec.duration_secs / 60,
-                            rec.duration_secs % 60,
-                            rec.avg_fps,
-                            rec.avg_1_low,
-                            rec.peak_gpu_temp_c
-                        )
-                    } else {
-                        format!(
-                            "Session saved: {} ({}m {:02}s · Peak {}°C)",
-                            rec.game_name,
-                            rec.duration_secs / 60,
-                            rec.duration_secs % 60,
-                            rec.peak_gpu_temp_c
-                        )
-                    };
-                    self.sessions.push(rec);
-                    self.log("ok", msg);
-                }
-            }
+            self.finalize_active_session();
             self.log("info", "Game closed — restoring normal Windows state");
             if !self.manual_override {
                 self.deactivate_gaming_mode();
@@ -594,6 +639,7 @@ impl FrameGuardiaEngine {
                 _ => false,
             };
             if exe_changed {
+                self.finalize_active_session();
                 self.active_profile_id = matched_profile_id.clone();
                 self.active_game_exe = active_exe.clone();
                 let gname = active_name.as_deref().unwrap_or("Game");
@@ -601,7 +647,7 @@ impl FrameGuardiaEngine {
                     .active_profile_id
                     .as_deref()
                     .and_then(|id| self.config.games.iter().find(|g| g.id == id));
-                let target = self.config.effective_cpu_mhz(prof);
+                let target = self.effective_desired_cap(prof, snap.on_ac_power);
                 if target != self.current_effective_cap_mhz {
                     self.current_effective_cap_mhz = target;
                     self.power.apply_live_cap(target);
@@ -660,7 +706,7 @@ impl FrameGuardiaEngine {
                 .active_profile_id
                 .as_deref()
                 .and_then(|id| self.config.games.iter().find(|g| g.id == id));
-            let desired_cap = self.config.effective_cpu_mhz(prof);
+            let desired_cap = self.effective_desired_cap(prof, snap.on_ac_power);
             let floor = self.config.step_down_floor_mhz;
 
             if snap.is_throttling {
@@ -677,7 +723,10 @@ impl FrameGuardiaEngine {
                         self.current_effective_cap_mhz
                     };
                     let next = base.saturating_sub(200).max(floor);
-                    if next < self.current_effective_cap_mhz || self.current_effective_cap_mhz == 0 {
+                    if next < self.current_effective_cap_mhz
+                        || self.current_effective_cap_mhz == 0
+                        || self.current_effective_cap_mhz >= 6500
+                    {
                         self.current_effective_cap_mhz = next;
                         self.last_step_down = Some(Instant::now());
                         self.cool_recovery_ticks = 0;
@@ -694,7 +743,8 @@ impl FrameGuardiaEngine {
                         );
                     }
                 }
-            } else if self.current_effective_cap_mhz < desired_cap
+            } else if snap.on_ac_power
+                && is_cap_stepped_down(self.current_effective_cap_mhz, desired_cap)
                 && (!snap.gpu_temp_available || snap.gpu_temp_c <= 74)
             {
                 self.cool_recovery_ticks += 1;
@@ -714,6 +764,8 @@ impl FrameGuardiaEngine {
         }
 
         // 3. ETW FPS / Latency & ICMP Ping collectors
+        // Always keep kernel-PID-filtered ETW active while a game is running (when elevated)
+        // so session records capture FPS / 1%L / 0.1%L / PresentMode even if the HUD overlay is hidden.
         let ov_vis = match self.overlay_manual_toggle {
             Some(v) => v,
             None => match self.config.overlay.visibility {
@@ -734,15 +786,16 @@ impl FrameGuardiaEngine {
                     || m.render_latency
                     || m.input_latency)
         };
+        let needs_etw = game_running || wants_frame_metrics;
         let want_ping = ov_vis && self.config.overlay.metrics.network_ping;
-        if wants_frame_metrics && !self.monitor.hw.is_elevated && !self.etw_admin_warned {
+        if needs_etw && !self.monitor.hw.is_elevated && !self.etw_admin_warned {
             self.etw_admin_warned = true;
             self.log(
                 "warn",
-                "FPS/Frametime/Latency overlay requires Administrator mode (ETW)",
+                "FPS/Frametime/Session ETW telemetry requires Administrator mode",
             );
         }
-        let want_etw = wants_frame_metrics && self.monitor.hw.is_elevated;
+        let want_etw = needs_etw && self.monitor.hw.is_elevated;
         self.fps_monitor.set_enabled(want_etw, active_pid);
         if let Some(err) = self.fps_monitor.take_error() {
             self.log("warn", format!("ETW FPS collector: {err}"));
@@ -1033,7 +1086,7 @@ impl FrameGuardiaEngine {
             None
         } else {
             self.manual_override = true;
-            let target = self.config.target_cpu_mhz;
+            let target = self.effective_desired_cap(None, self.last_snapshot.on_ac_power);
             let pid = self.last_snapshot.active_game.as_ref().map(|g| g.pid);
             let exe = self.last_snapshot.active_game.as_ref().map(|g| g.exe.clone());
             self.activate_gaming_mode(target, pid, exe.as_deref(), true);
@@ -1228,6 +1281,7 @@ impl FrameGuardiaEngine {
     }
 
     pub fn shutdown_cleanly(&mut self) {
+        self.finalize_active_session();
         self.fps_monitor.stop();
         self.ping_monitor.stop();
         self.booster.restore();
@@ -1237,7 +1291,22 @@ impl FrameGuardiaEngine {
             let _ = self.power.set_timer_resolution_boost(false);
             SessionJournal::clear();
         }
+        self.log("info", "FrameGuardia shut down cleanly");
     }
+}
+
+/// Returns `true` when `current` is stricter (lower MHz) than `desired`,
+/// properly treating `0` and `>= 6500` as Uncapped (infinite ceiling).
+pub fn is_cap_stepped_down(current: u32, desired: u32) -> bool {
+    let cur_uncapped = current == 0 || current >= 6500;
+    let des_uncapped = desired == 0 || desired >= 6500;
+    if cur_uncapped {
+        return false;
+    }
+    if des_uncapped {
+        return true;
+    }
+    current < desired
 }
 
 pub fn format_mhz(mhz: u32) -> String {
@@ -1275,4 +1344,24 @@ pub fn local_hms() -> String {
 pub fn local_hm() -> String {
     let hms = local_hms();
     hms[..5].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cap_stepped_down_handles_uncapped_desired() {
+        // Uncapped desired (0): any numeric cap was stepped down and must recover
+        assert!(is_cap_stepped_down(3000, 0));
+        assert!(is_cap_stepped_down(2600, 0));
+        assert!(!is_cap_stepped_down(0, 0));
+        assert!(!is_cap_stepped_down(6500, 0));
+
+        // Numeric desired (3400): only lower numeric caps are stepped down
+        assert!(is_cap_stepped_down(3200, 3400));
+        assert!(!is_cap_stepped_down(3400, 3400));
+        assert!(!is_cap_stepped_down(3600, 3400));
+        assert!(!is_cap_stepped_down(0, 3400));
+    }
 }

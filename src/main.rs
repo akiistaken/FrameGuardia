@@ -6,6 +6,7 @@ mod crosshair;
 mod engine;
 mod fps;
 mod journal;
+mod logger;
 mod overlay;
 mod ping;
 mod power;

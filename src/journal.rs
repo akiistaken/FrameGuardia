@@ -61,27 +61,8 @@ impl SessionJournal {
 
     /// Atomically writes the journal to disk via a temp file + `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)`.
     pub fn write_atomic(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, json.as_bytes()).map_err(|e| e.to_string())?;
-
-        let src_w = to_wide(&tmp);
-        let dst_w = to_wide(path);
-        let ok = unsafe {
-            MoveFileExW(
-                src_w.as_ptr(),
-                dst_w.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        };
-        if ok == 0 {
-            let _ = fs::remove_file(&tmp);
-            return Err("MoveFileExW failed while committing session journal".into());
-        }
-        Ok(())
+        atomic_write_file(path, json.as_bytes())
     }
 
     pub fn load_from(path: &Path) -> Option<Self> {
@@ -141,6 +122,35 @@ impl SessionJournal {
             ))
         }
     }
+}
+
+/// Atomically writes `bytes` to `path` via a sibling `.tmp` file +
+/// `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
+pub fn atomic_write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp = {
+        let mut os = path.as_os_str().to_os_string();
+        os.push(".tmp");
+        PathBuf::from(os)
+    };
+    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+
+    let src_w = to_wide(&tmp);
+    let dst_w = to_wide(path);
+    let ok = unsafe {
+        MoveFileExW(
+            src_w.as_ptr(),
+            dst_w.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok == 0 {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("MoveFileExW failed while writing {}", path.display()));
+    }
+    Ok(())
 }
 
 fn to_wide(p: &Path) -> Vec<u16> {

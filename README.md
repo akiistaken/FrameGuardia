@@ -6,7 +6,7 @@
   <a href="https://akiistaken.github.io/FrameGuardia/"><img src="https://img.shields.io/badge/Website-akiistaken.github.io%2FFrameGuardia-16C784?style=flat-square&logo=googlechrome&logoColor=white&labelColor=131417" alt="FrameGuardia Website" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-Edition%202024-16C784?style=flat-square&logo=rust&logoColor=white&labelColor=131417" alt="Rust Edition 2024" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-38BDF8?style=flat-square&logo=windows&logoColor=white&labelColor=131417" alt="Windows 10 / 11" />
-  <img src="https://img.shields.io/badge/Version-v1.1.1-16C784?style=flat-square&labelColor=131417" alt="Version v1.1.1" />
+  <img src="https://img.shields.io/badge/Version-v1.1.2-16C784?style=flat-square&labelColor=131417" alt="Version v1.1.2" />
   <img src="https://img.shields.io/badge/Tray%20RAM-~2%20MB-16C784?style=flat-square&labelColor=131417" alt="Tray RAM ~2 MB" />
   <img src="https://img.shields.io/badge/Anti--Cheat-Zero%20Injection-10B981?style=flat-square&labelColor=131417" alt="Anti-Cheat Safe" />
 </p>
@@ -51,7 +51,7 @@ Modern gaming laptops and desktops frequently suffer from **CPU boost spikes ste
 ### Anti-Cheat-Safe Performance Overlay (`Alt+Shift+O`) & A/B Session Benchmarks
 - **ETW DXGI / D3D9 / DxgKrnl Telemetry**: Measures real-time **FPS**, **1% Low**, **0.1% Low**, **Frametime (ms)**, **Live Frametime Sparkline**, **PresentMode Badge (`iFLIP` / `hFLIP` / `cFLIP` / `COPY`)**, **Render Latency**, and **Input-to-Frame Latency** — zero game hooks.
 - **Sessions & A/B Comparator**: Automatically logs gaming sessions ($\ge 15\text{ s}$) so you can compare any two runs (e.g., Stock vs. FrameGuardia) side-by-side for Avg FPS, 1%/0.1% lows, frametime, Peak GPU °C, and stutters.
-- **System & Network Metrics**: GPU Temp / Utilization / Clock / Power / VRAM, CPU MHz / Load / Active Cap, RAM usage, configurable ICMP Ping (`1.1.1.1`), session duration, and thermal status.
+- **System & Network Metrics**: GPU Temp / Utilization / Clock / Power / VRAM, CPU MHz / Load / Active Cap, RAM usage, configurable ICMP Ping (`1.1.2.1`), session duration, and thermal status.
 - **Customizable Layouts**: Choose **Horizontal Bar**, **Vertical HUD**, or **Compact Pill**, snap to any screen anchor or drag-to-place freely, and tune opacity, font size, corner radius, and FrameGuardia Obsidian accent colors.
 
 ### Zero-Overhead External Crosshair (`Alt+Shift+C`)
@@ -87,7 +87,7 @@ Modern gaming laptops and desktops frequently suffer from **CPU boost spikes ste
 ## Quick Start
 
 ### Option 1 — Self-Contained Native Installer or Portable Zip (Recommended)
-Download `FrameGuardia-Setup-1.1.1.exe` (or `FrameGuardia-Portable-1.1.1.zip` + `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/akiistaken/FrameGuardia/releases) (or the local `dist/` folder). Package manifests for **WinGet** and **Scoop** are included in `packaging/`. The native Setup Wizard can automatically:
+Download `FrameGuardia-Setup-1.1.2.exe` (or `FrameGuardia-Portable-1.1.2.zip` + `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/akiistaken/FrameGuardia/releases) (or the local `dist/` folder). Package manifests for **WinGet** and **Scoop** are included in `packaging/`. The native Setup Wizard can automatically:
 1. Install FrameGuardia to `C:\Program Files\FrameGuardia`
 2. Create the **`FrameGuardia Cool & Steady`** Windows power plan
 3. Register a zero-UAC silent Admin logon task (`FrameGuardia_AutoStart`)
@@ -106,7 +106,7 @@ cargo test --bin frameguardia
 cargo build --release --bin frameguardia
 ```
 
-**Build the full release suite (`frameguardia.exe`, `FrameGuardia-Setup-1.1.1.exe`, `FrameGuardia-Portable-1.1.1.zip` & `SHA256SUMS.txt`):**
+**Build the full release suite (`frameguardia.exe`, `FrameGuardia-Setup-1.1.2.exe`, `FrameGuardia-Portable-1.1.2.zip` & `SHA256SUMS.txt`):**
 ```powershell
 .\scripts\build-installer.ps1
 ```
@@ -194,7 +194,7 @@ FrameGuardia uses the **Silicon Frame-Lock Monogram** — an octagonal chamfered
 ## Privacy, License & Trademarks
 
 - **License**: Released under the [MIT License](LICENSE). Third-party Rust crate and font attributions are listed in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). Software is provided *"as is"*, without warranty of any kind.
-- **Privacy**: FrameGuardia collects **no user telemetry, analytics, or personal data**. The desktop app only makes optional outbound network requests to check GitHub Releases for updates (`api.github.com`) and, if enabled by the user, sends ICMP pings to `1.1.1.1` (or a user-configured IP).
+- **Privacy**: FrameGuardia collects **no user telemetry, analytics, or personal data**. The desktop app only makes optional outbound network requests to check GitHub Releases for updates (`api.github.com`) and, if enabled by the user, sends ICMP pings to `1.1.2.1` (or a user-configured IP).
 - **Anti-Cheat & Overlay Notice**: FrameGuardia performs zero DLL injection, zero game memory reads/writes, and installs no kernel drivers. However, anti-cheat policies are controlled by game publishers and may change—use external overlays and custom crosshairs at your own discretion and in compliance with each game's Terms of Service.
 - **Trademark Disclaimer**: All third-party product names, game titles, launcher names, hardware names, and anti-cheat names mentioned in this repository are trademarks or registered trademarks of their respective owners. FrameGuardia is an independent open-source project and is not affiliated with, endorsed by, or sponsored by Riot Games, Valve, Epic Games, Microsoft, NVIDIA, AMD, Intel, or any listed publisher.
 

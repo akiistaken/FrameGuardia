@@ -263,11 +263,8 @@ impl SessionStore {
     }
 
     pub fn save_to(&self, path: &Path) {
-        if let Some(dir) = path.parent() {
-            let _ = fs::create_dir_all(dir);
-        }
         if let Ok(json) = serde_json::to_string_pretty(&self.records) {
-            let _ = fs::write(path, json);
+            let _ = crate::journal::atomic_write_file(path, json.as_bytes());
         }
     }
 
