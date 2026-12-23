@@ -263,8 +263,7 @@ fn build_toast_surface(payload: &ToastPayload, accent: Color) -> Option<Surface>
         Color::rgba(0x13, 0x14, 0x17, 244),
         Some(accent.with_alpha(135)),
     );
-    surf.fill_rounded_rect(Rect::new(10, 14, 4, TOAST_H - 30), 2.0, accent, None);
-    surf.fill_circle(28.0, 23.0, 4.0, accent);
+    surf.draw_brand_logo(Rect::new(14, 17, 34, 34), accent, true);
 
     // Initial full countdown bar
     surf.fill_rect(Rect::new(14, TOAST_H - 7, TOAST_W - 28, 3), accent);
@@ -275,7 +274,7 @@ fn build_toast_surface(payload: &ToastPayload, accent: Color) -> Option<Surface>
 
     surf.draw_text_layered(
         "FRAMEGUARD · OPTIMIZING",
-        Rect::new(38, 14, 200, 16),
+        Rect::new(58, 12, TOAST_W - 70, 16),
         f_tag,
         accent,
         Align::Left,
@@ -283,7 +282,7 @@ fn build_toast_surface(payload: &ToastPayload, accent: Color) -> Option<Surface>
     );
     surf.draw_text_layered(
         &payload.title,
-        Rect::new(24, 29, TOAST_W - 36, 20),
+        Rect::new(58, 28, TOAST_W - 70, 20),
         f_title,
         theme::TEXT_PRIMARY,
         Align::Left,
@@ -291,7 +290,7 @@ fn build_toast_surface(payload: &ToastPayload, accent: Color) -> Option<Surface>
     );
     surf.draw_text_layered(
         &payload.subtitle,
-        Rect::new(24, 48, TOAST_W - 36, 16),
+        Rect::new(58, 48, TOAST_W - 70, 16),
         f_sub,
         theme::TEXT_SECONDARY,
         Align::Left,

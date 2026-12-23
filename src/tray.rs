@@ -1,20 +1,24 @@
 //! Pure Native Win32 System Tray icon and context menu (zero tray-icon/muda crate overhead).
 
+use crate::canvas::render_brand_logo_bgra;
 use crate::engine::TrayVisualState;
+use crate::theme;
 use std::ffi::c_void;
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
     DIB_RGB_COLORS, HBITMAP, HGDIOBJ,
 };
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
-    SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenu, HICON, ICONINFO, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, WM_APP,
+    LoadImageW, SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenu, HICON, ICONINFO,
+    IMAGE_ICON, LR_DEFAULTCOLOR, MF_POPUP, MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN,
+    TPM_LEFTALIGN, TPM_RETURNCMD, WM_APP,
 };
 
 pub const WM_TRAY_ICON: u32 = WM_APP + 10;
@@ -223,21 +227,47 @@ fn write_wide_slice(dst: &mut [u16], s: &str) {
     }
 }
 
-/// Renders a crisp 32x32 anti-aliased FrameGuard badge HICON.
+/// Loads the embedded multi-resolution FrameGuard Concept 2 app icon (resource ID 1),
+/// falling back to the tiled software-rendered Silicon Frame-Lock HICON.
+pub fn load_app_icon(size: i32) -> HICON {
+    unsafe {
+        let hinst = GetModuleHandleW(std::ptr::null());
+        let icon = LoadImageW(
+            hinst,
+            1usize as *const u16,
+            IMAGE_ICON,
+            size,
+            size,
+            LR_DEFAULTCOLOR,
+        ) as HICON;
+        if !icon.is_null() {
+            return icon;
+        }
+    }
+    create_logo_hicon(size.max(16), theme::EMERALD_BRIGHT, true, size <= 24)
+}
+
+/// Renders a crisp 32x32 anti-aliased FrameGuard Silicon Frame-Lock badge HICON
+/// tinted to the live system state (Cyan Standby / Emerald Active Cool / Amber Thermal Guard).
 pub fn create_badge_icon(state: TrayVisualState) -> HICON {
-    const N: i32 = 32;
-    let rgb: [u8; 3] = match state {
-        TrayVisualState::Standby => [56, 189, 248],      // Cyan
-        TrayVisualState::ActiveCool => [22, 199, 132],   // Neo's Noir Emerald
-        TrayVisualState::ThermalGuard => [245, 158, 11], // Amber
+    let accent = match state {
+        TrayVisualState::Standby => theme::CYAN,
+        TrayVisualState::ActiveCool => theme::EMERALD_BRIGHT,
+        TrayVisualState::ThermalGuard => theme::AMBER,
     };
+    create_logo_hicon(32, accent, false, true)
+}
+
+fn create_logo_hicon(size: i32, accent: theme::Color, with_tile: bool, small_opt: bool) -> HICON {
+    let n = size.max(16);
+    let src = render_brand_logo_bgra(n, accent, with_tile, small_opt);
 
     unsafe {
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: N,
-                biHeight: -N,
+                biWidth: n,
+                biHeight: -n,
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB,
@@ -262,34 +292,10 @@ pub fn create_badge_icon(state: TrayVisualState) -> HICON {
             return std::ptr::null_mut();
         }
 
-        let px = std::slice::from_raw_parts_mut(bits as *mut u32, (N * N) as usize);
-        let cx = 15.5f32;
-        let cy = 15.5f32;
-        for y in 0..N {
-            for x in 0..N {
-                let dx = x as f32 - cx;
-                let dy = y as f32 - cy;
-                let dist = (dx * dx + dy * dy).sqrt();
-                let idx = (y * N + x) as usize;
+        let px = std::slice::from_raw_parts_mut(bits as *mut u32, (n * n) as usize);
+        px.copy_from_slice(&src);
 
-                if dist <= 15.0 {
-                    let edge_a = ((15.0 - dist).clamp(0.0, 1.0) * 255.0) as u32;
-                    let is_ring = dist >= 11.6;
-                    let in_bolt = (dx.abs() < 4.5 && dy > -7.2 && dy < 7.2)
-                        && ((dy < 1.0 && dx < 2.2) || (dy >= -1.0 && dx > -2.2));
-                    let (r, g, b) = if is_ring || in_bolt {
-                        (rgb[0] as u32, rgb[1] as u32, rgb[2] as u32)
-                    } else {
-                        (14, 15, 18)
-                    };
-                    px[idx] = b | (g << 8) | (r << 16) | (edge_a << 24);
-                } else {
-                    px[idx] = 0;
-                }
-            }
-        }
-
-        let hbm_mask: HBITMAP = CreateBitmap(N, N, 1, 1, std::ptr::null());
+        let hbm_mask: HBITMAP = CreateBitmap(n, n, 1, 1, std::ptr::null());
         let ii = ICONINFO {
             fIcon: 1,
             xHotspot: 0,

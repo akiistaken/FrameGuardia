@@ -26,7 +26,7 @@ fn compile_res(assets: &PathBuf, rc_name: &str, out_obj: &PathBuf, bin_name: &st
         .current_dir(assets)
         .args([
             "-I",
-            assets.to_string_lossy().as_ref(),
+            ".",
             "-i",
             rc_name,
             "-o",
@@ -34,11 +34,9 @@ fn compile_res(assets: &PathBuf, rc_name: &str, out_obj: &PathBuf, bin_name: &st
             "-O",
             "coff",
         ])
-        .status();
+        .status()
+        .expect("Failed to execute windres");
 
-    if let Ok(st) = status {
-        if st.success() {
-            println!("cargo:rustc-link-arg-bin={bin_name}={}", out_obj.display());
-        }
-    }
+    assert!(status.success(), "windres failed on {rc_name}");
+    println!("cargo::rustc-link-arg-bin={bin_name}={}", out_obj.display());
 }

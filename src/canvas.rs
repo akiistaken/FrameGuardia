@@ -1085,6 +1085,40 @@ impl Surface {
         }
     }
 
+    pub fn draw_brand_logo(&mut self, r: Rect, accent: Color, with_tile: bool) {
+        let size = r.w.min(r.h);
+        if size <= 0 {
+            return;
+        }
+        let ox = r.x + (r.w - size) / 2;
+        let oy = r.y + (r.h - size) / 2;
+        let small_opt = size <= 26;
+        let pixels = render_brand_logo_bgra(size, accent, with_tile, small_opt);
+        for py in 0..size {
+            let dy = oy + py;
+            if dy < self.clip.y || dy >= self.clip.bottom() {
+                continue;
+            }
+            let row = (py * size) as usize;
+            let drow = (dy * self.width) as usize;
+            for px in 0..size {
+                let dx = ox + px;
+                if dx < self.clip.x || dx >= self.clip.right() {
+                    continue;
+                }
+                let p = pixels[row + px as usize];
+                let sa = (p >> 24) & 0xFF;
+                if sa == 0 {
+                    continue;
+                }
+                let sb = p & 0xFF;
+                let sg = (p >> 8) & 0xFF;
+                let sr = (p >> 16) & 0xFF;
+                self.blend_pixel_unchecked(drow + dx as usize, sr, sg, sb, sa);
+            }
+        }
+    }
+
     pub fn measure_text(&self, text: &str, font: HFONT) -> (i32, i32) {
         if text.is_empty() {
             return (0, 0);
@@ -1128,4 +1162,152 @@ fn sd_box_corner(dx: f32, dy: f32, rad: f32) -> f32 {
     let qx = dx.max(0.0);
     let qy = dy.max(0.0);
     (qx * qx + qy * qy).sqrt() + dx.max(dy).min(0.0) - rad
+}
+
+/// Renders the FrameGuard Concept 2 "Silicon Frame-Lock Monogram" into a `size x size`
+/// non-premultiplied BGRA pixel buffer with 4x4 supersampling.
+pub fn render_brand_logo_bgra(
+    size: i32,
+    accent: Color,
+    with_tile: bool,
+    small_opt: bool,
+) -> Vec<u32> {
+    const POLY_F: &[(f32, f32)] = &[
+        (34.0, 27.0),
+        (68.5, 27.0),
+        (59.0, 36.5),
+        (37.0, 36.5),
+        (37.0, 43.0),
+        (52.5, 43.0),
+        (43.0, 52.5),
+        (37.0, 52.5),
+        (37.0, 72.5),
+        (27.0, 62.5),
+        (27.0, 34.0),
+    ];
+    const POLY_G: &[(f32, f32)] = &[
+        (59.5, 43.0),
+        (73.0, 43.0),
+        (73.0, 65.5),
+        (66.0, 72.5),
+        (42.5, 72.5),
+        (42.5, 63.0),
+        (63.0, 63.0),
+        (63.0, 52.5),
+        (50.0, 52.5),
+    ];
+
+    let n = size.max(1);
+    let mut out = vec![0u32; (n * n) as usize];
+    let inv = 100.0 / n as f32;
+
+    // Octagon SDF parameters in 0..100 coordinates centered at (50, 50)
+    let (oct_r, oct_d, in_r, in_d) = if small_opt {
+        (40.0f32, 62.5f32, 31.0f32, 49.8f32)
+    } else {
+        (36.5f32, 57.5f32, 29.5f32, 47.6f32)
+    };
+
+    let silver_top = Color::rgb(250, 251, 253);
+    let silver_bot = Color::rgb(206, 212, 222);
+    let accent_top = accent.lerp(Color::rgb(255, 255, 255), 0.14);
+    let accent_bot = accent.lerp(Color::rgb(0, 0, 0), 0.10);
+
+    const SUB: [f32; 4] = [0.125, 0.375, 0.625, 0.875];
+
+    for py in 0..n {
+        let row = (py * n) as usize;
+        for px in 0..n {
+            let mut acc_r = 0.0f32;
+            let mut acc_g = 0.0f32;
+            let mut acc_b = 0.0f32;
+            let mut acc_a = 0.0f32;
+
+            for &sy in &SUB {
+                let ny = (py as f32 + sy) * inv;
+                let dy = (ny - 50.0).abs();
+                let grad_t = (ny / 100.0).clamp(0.0, 1.0);
+
+                for &sx in &SUB {
+                    let nx = (px as f32 + sx) * inv;
+                    let dx = (nx - 50.0).abs();
+
+                    // 1. Background (rounded obsidian tile OR solid octagonal backing)
+                    let bg_col = if with_tile {
+                        let d_tile = sd_box_corner(dx - 25.0, dy - 25.0, 22.0);
+                        if d_tile > 0.0 {
+                            None
+                        } else if d_tile > -1.8 {
+                            Some(Color::rgb(54, 60, 72))
+                        } else {
+                            let base = Color::rgb(26, 28, 34).lerp(Color::rgb(11, 12, 15), grad_t);
+                            // Subtle emerald ambient reflection near lower-right G
+                            let gx = nx - 60.0;
+                            let gy = ny - 60.0;
+                            let gd = (gx * gx + gy * gy).sqrt();
+                            let glow = ((30.0 - gd) / 30.0).clamp(0.0, 1.0);
+                            Some(base.lerp(accent, glow * glow * 0.12))
+                        }
+                    } else {
+                        let in_oct = dx <= oct_r && dy <= oct_r && (dx + dy) <= oct_d;
+                        if in_oct {
+                            Some(Color::rgb(13, 14, 18))
+                        } else {
+                            None
+                        }
+                    };
+
+                    let Some(mut col) = bg_col else {
+                        continue;
+                    };
+
+                    // 2. Octagonal Chamfered Frame
+                    let in_outer_oct = dx <= oct_r && dy <= oct_r && (dx + dy) <= oct_d;
+                    let in_inner_oct = dx <= in_r && dy <= in_r && (dx + dy) <= in_d;
+
+                    if in_outer_oct && !in_inner_oct {
+                        col = silver_top.lerp(silver_bot, grad_t);
+                    } else if in_inner_oct {
+                        if point_in_poly(nx, ny, POLY_F) {
+                            col = silver_top.lerp(silver_bot, grad_t);
+                        } else if point_in_poly(nx, ny, POLY_G) {
+                            col = accent_top.lerp(accent_bot, grad_t);
+                        }
+                    }
+
+                    acc_r += col.r as f32;
+                    acc_g += col.g as f32;
+                    acc_b += col.b as f32;
+                    acc_a += 1.0;
+                }
+            }
+
+            if acc_a > 0.0 {
+                let r = (acc_r / acc_a).round().clamp(0.0, 255.0) as u32;
+                let g = (acc_g / acc_a).round().clamp(0.0, 255.0) as u32;
+                let b = (acc_b / acc_a).round().clamp(0.0, 255.0) as u32;
+                let a = ((acc_a / 16.0) * 255.0).round().clamp(0.0, 255.0) as u32;
+                out[row + px as usize] = b | (g << 8) | (r << 16) | (a << 24);
+            }
+        }
+    }
+
+    out
+}
+
+#[inline(always)]
+fn point_in_poly(px: f32, py: f32, poly: &[(f32, f32)]) -> bool {
+    let mut inside = false;
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (xi, yi) = poly[i];
+        let (xj, yj) = poly[j];
+        let intersect =
+            ((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
+        if intersect {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
 }

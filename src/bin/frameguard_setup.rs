@@ -1,7 +1,9 @@
 #![windows_subsystem = "windows"]
 
+#[allow(dead_code)]
 #[path = "../theme.rs"]
 mod theme;
+#[allow(dead_code)]
 #[path = "../canvas.rs"]
 mod canvas;
 
@@ -28,11 +30,12 @@ use windows_sys::Win32::UI::HiDpi::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
-    SetCursor, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage, CREATESTRUCTW,
-    GWLP_USERDATA, HTCAPTION, IDC_ARROW, IDC_HAND, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_APP,
-    WM_CLOSE, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_NCLBUTTONDOWN,
-    WM_PAINT, WNDCLASSW, WS_POPUP, WS_VISIBLE,
+    GetWindowLongPtrW, LoadCursorW, LoadImageW, PostMessageW, PostQuitMessage, RegisterClassW,
+    SendMessageW, SetCursor, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage,
+    CREATESTRUCTW, GWLP_USERDATA, HICON, HTCAPTION, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND,
+    IMAGE_ICON, LR_DEFAULTCOLOR, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_APP, WM_CLOSE,
+    WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_PAINT,
+    WM_SETICON, WNDCLASSW, WS_POPUP, WS_VISIBLE,
 };
 
 const APP_VERSION: &str = "v0.1.0 (beta)";
@@ -173,6 +176,29 @@ impl SetupWindow {
         }
 
         unsafe {
+            let hinst = GetModuleHandleW(std::ptr::null());
+            let icon_big = LoadImageW(
+                hinst,
+                1usize as *const u16,
+                IMAGE_ICON,
+                32,
+                32,
+                LR_DEFAULTCOLOR,
+            ) as HICON;
+            if !icon_big.is_null() {
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG as WPARAM, icon_big as LPARAM);
+            }
+            let icon_sm = LoadImageW(
+                hinst,
+                1usize as *const u16,
+                IMAGE_ICON,
+                16,
+                16,
+                LR_DEFAULTCOLOR,
+            ) as HICON;
+            if !icon_sm.is_null() {
+                SendMessageW(hwnd, WM_SETICON, ICON_SMALL as WPARAM, icon_sm as LPARAM);
+            }
             let dark: u32 = 1;
             let _ = DwmSetWindowAttribute(hwnd, 20, &dark as *const u32 as *const c_void, 4);
             let corner: u32 = 2;
@@ -209,22 +235,18 @@ impl SetupWindow {
             hand: false,
         });
 
-        // Emerald brand emblem
-        surf.fill_circle(34.0, 37.0, 15.0, theme::EMERALD.with_alpha(36));
-        surf.stroke_circle(34.0, 37.0, 14.0, 2.0, theme::EMERALD_BRIGHT);
-        surf.draw_line_aa(35.0, 29.0, 30.0, 38.0, 2.0, theme::EMERALD_BRIGHT);
-        surf.draw_line_aa(30.0, 38.0, 37.0, 38.0, 2.0, theme::EMERALD_BRIGHT);
-        surf.draw_line_aa(37.0, 38.0, 33.0, 45.0, 2.0, theme::EMERALD_BRIGHT);
+        // Concept 2 Silicon Frame-Lock Monogram brand icon
+        surf.draw_brand_logo(Rect::new(16, 19, 36, 36), theme::EMERALD_BRIGHT, true);
 
         surf.draw_text(
             "FRAMEGUARD",
-            Rect::new(58, 17, 150, 22),
+            Rect::new(62, 17, 150, 22),
             self.fonts.sans_17_bold,
             theme::TEXT_PRIMARY,
             Align::Left,
         );
         // Beta badge
-        let badge = Rect::new(194, 18, 96, 20);
+        let badge = Rect::new(198, 18, 96, 20);
         surf.fill_rounded_rect(
             badge,
             10.0,
@@ -246,7 +268,7 @@ impl SetupWindow {
         };
         surf.draw_text(
             subtitle,
-            Rect::new(58, 42, 420, 18),
+            Rect::new(62, 42, 420, 18),
             self.fonts.sans_12,
             theme::TEXT_SECONDARY,
             Align::Left,

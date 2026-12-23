@@ -6,10 +6,10 @@ use crate::config::{
     CrosshairMode, CrosshairShape, OverlayAnchor, OverlayLayout, OverlayVisibility,
 };
 use crate::crosshair::{self, DecodedPng};
-use crate::engine::{format_mhz, FrameGuardEngine, ToastPayload, TrayVisualState};
+use crate::engine::{format_mhz, FrameGuardEngine, ToastPayload};
 use crate::system::RunningAppInfo;
 use crate::theme::{self, Color, CROSSHAIR_COLOR_PRESETS, OVERLAY_ACCENT_PRESETS};
-use crate::tray::create_badge_icon;
+use crate::tray::load_app_icon;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, Once};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -296,10 +296,13 @@ impl DashboardWindow {
                 &corner as *const u32 as *const c_void,
                 4,
             );
-            let icon = create_badge_icon(TrayVisualState::ActiveCool);
-            if !icon.is_null() {
-                SendMessageW(hwnd, WM_SETICON, ICON_BIG as WPARAM, icon as LPARAM);
-                SendMessageW(hwnd, WM_SETICON, ICON_SMALL as WPARAM, icon as LPARAM);
+            let icon_big = load_app_icon(32);
+            if !icon_big.is_null() {
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG as WPARAM, icon_big as LPARAM);
+            }
+            let icon_sm = load_app_icon(16);
+            if !icon_sm.is_null() {
+                SendMessageW(hwnd, WM_SETICON, ICON_SMALL as WPARAM, icon_sm as LPARAM);
             }
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
@@ -486,23 +489,8 @@ impl DashboardWindow {
         let hw = eng.hardware();
 
         // Brand Header (draggable)
-        let brand_r = Rect::new(12, 14, sb_w - 24, 34);
+        let brand_r = Rect::new(12, 12, sb_w - 24, 36);
         self.push_hit(brand_r, Action::DragWindow, false);
-        surf.draw_text(
-            "FRAMEGUARD",
-            Rect::new(18, 16, 114, 24),
-            self.fonts.sans_14_bold,
-            theme::TEXT_PRIMARY,
-            Align::Left,
-        );
-        // BETA pill
-        let pill = Rect::new(134, 18, 56, 20);
-        surf.fill_rounded_rect(
-            pill,
-            10.0,
-            theme::EMERALD.with_alpha(30),
-            Some(theme::EMERALD.with_alpha(90)),
-        );
         let dot_c = if t.is_throttling {
             theme::AMBER
         } else if eng.gaming_mode_active {
@@ -510,10 +498,26 @@ impl DashboardWindow {
         } else {
             theme::CYAN
         };
-        surf.fill_circle(144.0, 28.0, 3.0, dot_c);
+        surf.draw_brand_logo(Rect::new(14, 16, 24, 24), dot_c, true);
+        surf.draw_text(
+            "FRAMEGUARD",
+            Rect::new(43, 16, 102, 24),
+            self.fonts.sans_14_bold,
+            theme::TEXT_PRIMARY,
+            Align::Left,
+        );
+        // BETA pill
+        let pill = Rect::new(148, 18, 54, 20);
+        surf.fill_rounded_rect(
+            pill,
+            10.0,
+            theme::EMERALD.with_alpha(30),
+            Some(theme::EMERALD.with_alpha(90)),
+        );
+        surf.fill_circle(157.0, 28.0, 3.0, dot_c);
         surf.draw_text(
             "BETA",
-            Rect::new(150, 18, 38, 20),
+            Rect::new(163, 18, 36, 20),
             self.fonts.sans_11_bold,
             theme::EMERALD_BRIGHT,
             Align::Left,
