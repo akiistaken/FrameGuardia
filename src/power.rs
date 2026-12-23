@@ -78,6 +78,18 @@ const SETTING_PERFEPP: GUID = GUID {
     data3: 0x4dbf,
     data4: [0xb1, 0xdc, 0x15, 0xeb, 0x38, 0x1c, 0x68, 0x63],
 };
+const SETTING_PROCTHROTTLEMIN: GUID = GUID {
+    data1: 0x893dee8e,
+    data2: 0x2bef,
+    data3: 0x41e0,
+    data4: [0x89, 0xc6, 0xb5, 0x5d, 0x09, 0x29, 0x96, 0x4c],
+};
+const SETTING_PERFBOOSTMODE: GUID = GUID {
+    data1: 0xbe337238,
+    data2: 0x0d82,
+    data3: 0x4146,
+    data4: [0xa9, 0x60, 0x4f, 0x37, 0x49, 0xd4, 0x70, 0xc7],
+};
 
 type FnPowerGetActiveScheme = unsafe extern "system" fn(*mut c_void, *mut *mut GUID) -> u32;
 type FnPowerSetActiveScheme = unsafe extern "system" fn(*mut c_void, *const GUID) -> u32;
@@ -156,25 +168,30 @@ impl PowerManager {
         mgr
     }
 
-    /// OS-level hybrid processor & core-unparking tuning:
-    /// Unparks all P/E cores (AC & DC) and directs foreground/short threads to Performant cores.
+    /// OS-level hybrid processor, sustained turbo & core-unparking tuning:
+    /// Unparks all P/E cores (AC & DC), sets Aggressive turbo + EPP=0 + Min State 100% on AC
+    /// so CPU clocks hold steady up to the user's thermal MHz ceiling without mid-frame dipping,
+    /// and directs foreground/short threads to Performant cores.
     pub fn apply_core_unpark_and_pcore_scheduling(&self, guid: &GUID) {
-        let settings: [(&GUID, u32); 7] = [
-            (&SETTING_CPMINCORES, 100),   // Unpark 100% P-cores
-            (&SETTING_CPMINCORES1, 100),  // Unpark 100% E-cores
-            (&SETTING_CPMAXCORES, 100),   // Allow all cores
-            (&SETTING_HETEROPOLICY, 4),   // Prefer performant processors
-            (&SETTING_SCHEDPOLICY, 2),    // Performant cores for foreground/gaming threads
-            (&SETTING_SHORTVSLONG, 2),    // Performant cores for short burst threads
-            (&SETTING_PERFEPP, 10),       // Low EPP for crisp frame pacing
+        let settings: [(&GUID, u32, u32); 9] = [
+            // (setting, ac_val, dc_val)
+            (&SETTING_CPMINCORES, 100, 100),     // Unpark 100% P-cores
+            (&SETTING_CPMINCORES1, 100, 100),    // Unpark 100% E-cores
+            (&SETTING_CPMAXCORES, 100, 100),     // Allow all cores
+            (&SETTING_HETEROPOLICY, 4, 4),       // Prefer performant processors
+            (&SETTING_SCHEDPOLICY, 2, 2),        // Performant cores for foreground/gaming threads
+            (&SETTING_SHORTVSLONG, 2, 2),        // Performant cores for short burst threads
+            (&SETTING_PERFEPP, 0, 20),           // EPP 0 on AC (max responsiveness), 20 on battery
+            (&SETTING_PROCTHROTTLEMIN, 100, 5),  // Hold full clock on AC during play (no P-state dip)
+            (&SETTING_PERFBOOSTMODE, 2, 4),      // Aggressive boost on AC (capped cleanly by PROCFREQMAX)
         ];
         unsafe {
-            for (setting, val) in settings {
+            for (setting, ac_val, dc_val) in settings {
                 if let Some(f) = self.write_ac {
-                    let _ = f(std::ptr::null_mut(), guid, &SUB_PROCESSOR, setting, val);
+                    let _ = f(std::ptr::null_mut(), guid, &SUB_PROCESSOR, setting, ac_val);
                 }
                 if let Some(f) = self.write_dc {
-                    let _ = f(std::ptr::null_mut(), guid, &SUB_PROCESSOR, setting, val);
+                    let _ = f(std::ptr::null_mut(), guid, &SUB_PROCESSOR, setting, dc_val);
                 }
             }
         }

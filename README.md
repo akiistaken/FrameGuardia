@@ -6,7 +6,7 @@
   <a href="https://akiistaken.github.io/FrameGuardia/"><img src="https://img.shields.io/badge/Website-akiistaken.github.io%2FFrameGuardia-16C784?style=flat-square&logo=googlechrome&logoColor=white&labelColor=131417" alt="FrameGuardia Website" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-Edition%202024-16C784?style=flat-square&logo=rust&logoColor=white&labelColor=131417" alt="Rust Edition 2024" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-38BDF8?style=flat-square&logo=windows&logoColor=white&labelColor=131417" alt="Windows 10 / 11" />
-  <img src="https://img.shields.io/badge/Version-v1.0.0-16C784?style=flat-square&labelColor=131417" alt="Version v1.0.0" />
+  <img src="https://img.shields.io/badge/Version-v1.1.0-16C784?style=flat-square&labelColor=131417" alt="Version v1.1.0" />
   <img src="https://img.shields.io/badge/Tray%20RAM-~2%20MB-16C784?style=flat-square&labelColor=131417" alt="Tray RAM ~2 MB" />
   <img src="https://img.shields.io/badge/Anti--Cheat-Zero%20Injection-10B981?style=flat-square&labelColor=131417" alt="Anti-Cheat Safe" />
 </p>
@@ -87,7 +87,7 @@ Modern gaming laptops and desktops frequently suffer from **CPU boost spikes ste
 ## Quick Start
 
 ### Option 1 — Self-Contained Native Installer or Portable Zip (Recommended)
-Download `FrameGuardia-Setup-1.0.0.exe` (or `FrameGuardia-Portable-1.0.0.zip` + `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/akiistaken/FrameGuardia/releases) (or the local `dist/` folder). Package manifests for **WinGet** and **Scoop** are included in `packaging/`. The native Setup Wizard can automatically:
+Download `FrameGuardia-Setup-1.1.0.exe` (or `FrameGuardia-Portable-1.1.0.zip` + `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/akiistaken/FrameGuardia/releases) (or the local `dist/` folder). Package manifests for **WinGet** and **Scoop** are included in `packaging/`. The native Setup Wizard can automatically:
 1. Install FrameGuardia to `C:\Program Files\FrameGuardia`
 2. Create the **`FrameGuardia Cool & Steady`** Windows power plan
 3. Register a zero-UAC silent Admin logon task (`FrameGuardia_AutoStart`)
@@ -106,7 +106,7 @@ cargo test --bin frameguardia
 cargo build --release --bin frameguardia
 ```
 
-**Build the full release suite (`frameguardia.exe`, `FrameGuardia-Setup-1.0.0.exe`, `FrameGuardia-Portable-1.0.0.zip` & `SHA256SUMS.txt`):**
+**Build the full release suite (`frameguardia.exe`, `FrameGuardia-Setup-1.1.0.exe`, `FrameGuardia-Portable-1.1.0.zip` & `SHA256SUMS.txt`):**
 ```powershell
 .\scripts\build-installer.ps1
 ```

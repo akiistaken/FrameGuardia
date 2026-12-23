@@ -4,7 +4,7 @@
 //! (capped at 24 sessions, < 15 KB on disk) so users can compare Stock vs. FrameGuardia runs.
 
 use crate::fps::PresentMode;
-use crate::telemetry::TelemetrySnapshot;
+use crate::telemetry::{BottleneckState, TelemetrySnapshot};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,8 @@ pub struct SessionRecord {
     pub avg_cpu_mhz: u32,
     pub thermal_step_downs: u32,
     pub present_mode: String,
+    #[serde(default)]
+    pub dominant_bottleneck: String,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -94,6 +96,7 @@ pub struct ActiveSessionTracker {
     cpu_mhz_cnt: u32,
     thermal_step_downs: u32,
     last_present_mode: PresentMode,
+    bnd_counts: [u32; 4], // [Balanced, CpuBound, GpuBound, ThermalBound]
 }
 
 impl ActiveSessionTracker {
@@ -125,6 +128,7 @@ impl ActiveSessionTracker {
             cpu_mhz_cnt: 0,
             thermal_step_downs: 0,
             last_present_mode: PresentMode::Unknown,
+            bnd_counts: [0; 4],
         }
     }
 
@@ -164,6 +168,13 @@ impl ActiveSessionTracker {
         if snap.present_mode != PresentMode::Unknown {
             self.last_present_mode = snap.present_mode;
         }
+        match snap.bottleneck {
+            BottleneckState::Balanced => self.bnd_counts[0] += 1,
+            BottleneckState::CpuBound => self.bnd_counts[1] += 1,
+            BottleneckState::GpuBound => self.bnd_counts[2] += 1,
+            BottleneckState::ThermalBound => self.bnd_counts[3] += 1,
+            BottleneckState::Unknown => {}
+        }
     }
 
     pub fn note_step_down(&mut self) {
@@ -187,6 +198,16 @@ impl ActiveSessionTracker {
         } else {
             0
         };
+        let dominant_bottleneck = {
+            let labels = ["BAL", "CPU-BND", "GPU-BND", "THERM"];
+            self.bnd_counts
+                .iter()
+                .enumerate()
+                .max_by_key(|&(_, &c)| c)
+                .filter(|&(_, &c)| c > 0)
+                .map(|(idx, _)| labels[idx].to_string())
+                .unwrap_or_else(|| "--".into())
+        };
         Some(SessionRecord {
             id: self.started_id,
             game_name: self.game_name,
@@ -204,6 +225,7 @@ impl ActiveSessionTracker {
             avg_cpu_mhz,
             thermal_step_downs: self.thermal_step_downs,
             present_mode: self.last_present_mode.short_label().into(),
+            dominant_bottleneck,
         })
     }
 
@@ -284,6 +306,7 @@ mod tests {
             avg_cpu_mhz: 3900,
             thermal_step_downs: 0,
             present_mode: "cFLIP".into(),
+            dominant_bottleneck: "CPU-BND".into(),
         };
         let opt = SessionRecord {
             id: 2,
@@ -335,6 +358,7 @@ mod tests {
                     avg_cpu_mhz: 3100,
                     thermal_step_downs: 0,
                     present_mode: "iFLIP".into(),
+                    dominant_bottleneck: "BAL".into(),
                 },
             );
             if store.records.len() > MAX_SESSIONS {

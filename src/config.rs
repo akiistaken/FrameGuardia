@@ -235,6 +235,9 @@ pub struct CrosshairConfig {
     /// Automatically hide external crosshair while holding Right Mouse Button (ADS) via Raw Input
     #[serde(default = "default_false")]
     pub hide_on_ads: bool,
+    /// Automatically hide external crosshair when Windows mouse cursor is visible (menus/buy phase)
+    #[serde(default = "default_false")]
+    pub hide_on_cursor: bool,
     /// Target monitor index (0 = Primary monitor, 1+ = secondary displays)
     #[serde(default)]
     pub monitor_index: u8,
@@ -262,7 +265,35 @@ impl Default for CrosshairConfig {
             png_size: default_xhair_png_size(),
             hotkey: default_xhair_hotkey(),
             hide_on_ads: false,
+            hide_on_cursor: false,
             monitor_index: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameArchetype {
+    #[default]
+    Auto,
+    CpuBound,
+    GpuBound,
+}
+
+impl GameArchetype {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::CpuBound => "CPU-Bound",
+            Self::GpuBound => "GPU-Bound",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::CpuBound,
+            Self::CpuBound => Self::GpuBound,
+            Self::GpuBound => Self::Auto,
         }
     }
 }
@@ -339,6 +370,8 @@ pub struct OverlayMetrics {
     #[serde(default = "default_true")]
     pub thermal_status: bool,
     #[serde(default = "default_false")]
+    pub bottleneck: bool,
+    #[serde(default = "default_false")]
     pub clock_time: bool,
 }
 
@@ -366,6 +399,7 @@ impl Default for OverlayMetrics {
             game_name: true,
             session_time: false,
             thermal_status: true,
+            bottleneck: false,
             clock_time: false,
         }
     }
@@ -458,6 +492,9 @@ pub struct GameProfile {
     /// Optional per-game CPU Sets / Core steering mode (Auto inherits global pcore_pin_game)
     #[serde(default)]
     pub core_mode: CoreMode,
+    /// Game workload archetype (CpuBound uses Uncapped single-core turbo; GpuBound applies thermal ceiling)
+    #[serde(default)]
+    pub archetype: GameArchetype,
     pub enabled: bool,
     pub builtin: bool,
 }
@@ -567,9 +604,16 @@ impl AppConfig {
     }
 
     pub fn effective_cpu_mhz(&self, profile: Option<&GameProfile>) -> u32 {
-        profile
-            .and_then(|p| p.target_cpu_mhz)
-            .unwrap_or(self.target_cpu_mhz)
+        if let Some(p) = profile {
+            if let Some(custom) = p.target_cpu_mhz {
+                return custom;
+            }
+            if p.archetype == GameArchetype::CpuBound {
+                // CPU-bound competitive shooters want full single-core turbo headroom (0 = Uncapped)
+                return 0;
+            }
+        }
+        self.target_cpu_mhz
     }
 
     pub fn effective_gpu_hot_c(&self, profile: Option<&GameProfile>) -> u32 {
@@ -670,7 +714,7 @@ impl Default for AppConfig {
     }
 }
 
-fn game(id: &str, name: &str, exes: &[&str]) -> GameProfile {
+fn game(id: &str, name: &str, exes: &[&str], archetype: GameArchetype) -> GameProfile {
     GameProfile {
         id: id.into(),
         name: name.into(),
@@ -678,6 +722,7 @@ fn game(id: &str, name: &str, exes: &[&str]) -> GameProfile {
         target_cpu_mhz: None,
         gpu_hot_threshold_c: None,
         core_mode: CoreMode::Auto,
+        archetype,
         enabled: true,
         builtin: true,
     }
@@ -685,29 +730,162 @@ fn game(id: &str, name: &str, exes: &[&str]) -> GameProfile {
 
 fn default_games() -> Vec<GameProfile> {
     vec![
-        game("valorant", "VALORANT", &["VALORANT-Win64-Shipping.exe"]),
-        game("apex", "Apex Legends", &["r5apex.exe", "r5apex_dx12.exe"]),
-        game("gtav", "Grand Theft Auto V", &["GTA5.exe", "GTA5_Enhanced.exe"]),
-        game("fivem", "FiveM", &["FiveM_GTAProcess.exe", "FiveM_b*GTAProcess.exe"]),
-        game("cs2", "Counter-Strike 2", &["cs2.exe"]),
-        game("fortnite", "Fortnite", &["FortniteClient-Win64-Shipping.exe"]),
-        game("lol", "League of Legends", &["League of Legends.exe"]),
-        game("overwatch2", "Overwatch 2", &["Overwatch.exe"]),
-        game("dota2", "Dota 2", &["dota2.exe"]),
-        game("pubg", "PUBG: Battlegrounds", &["TslGame.exe"]),
-        game("r6", "Rainbow Six Siege", &["RainbowSix.exe", "RainbowSix_Vulkan.exe", "RainbowSix_BE.exe"]),
-        game("cod", "Call of Duty / Warzone", &["cod.exe", "ModernWarfare.exe"]),
-        game("rocketleague", "Rocket League", &["RocketLeague.exe"]),
-        game("marvelrivals", "Marvel Rivals", &["Marvel-Win64-Shipping.exe"]),
-        game("deadlock", "Deadlock", &["project8.exe"]),
-        game("eldenring", "Elden Ring", &["eldenring.exe"]),
-        game("cyberpunk", "Cyberpunk 2077", &["Cyberpunk2077.exe"]),
-        game("helldivers2", "Helldivers 2", &["helldivers2.exe"]),
-        game("rust", "Rust", &["RustClient.exe"]),
-        game("tarkov", "Escape from Tarkov", &["EscapeFromTarkov.exe"]),
-        game("destiny2", "Destiny 2", &["destiny2.exe"]),
-        game("genshin", "Genshin Impact", &["GenshinImpact.exe"]),
-        game("roblox", "Roblox", &["RobloxPlayerBeta.exe"]),
-        game("minecraft", "Minecraft", &["Minecraft.Windows.exe"]),
+        game("valorant", "VALORANT", &["VALORANT-Win64-Shipping.exe"], GameArchetype::CpuBound),
+        game("apex", "Apex Legends", &["r5apex.exe", "r5apex_dx12.exe"], GameArchetype::CpuBound),
+        game("gtav", "Grand Theft Auto V", &["GTA5.exe", "GTA5_Enhanced.exe"], GameArchetype::GpuBound),
+        game("fivem", "FiveM", &["FiveM_GTAProcess.exe", "FiveM_b*GTAProcess.exe"], GameArchetype::GpuBound),
+        game("cs2", "Counter-Strike 2", &["cs2.exe"], GameArchetype::CpuBound),
+        game("fortnite", "Fortnite", &["FortniteClient-Win64-Shipping.exe"], GameArchetype::CpuBound),
+        game("lol", "League of Legends", &["League of Legends.exe"], GameArchetype::CpuBound),
+        game("overwatch2", "Overwatch 2", &["Overwatch.exe"], GameArchetype::CpuBound),
+        game("dota2", "Dota 2", &["dota2.exe"], GameArchetype::CpuBound),
+        game("pubg", "PUBG: Battlegrounds", &["TslGame.exe"], GameArchetype::GpuBound),
+        game("r6", "Rainbow Six Siege", &["RainbowSix.exe", "RainbowSix_Vulkan.exe", "RainbowSix_BE.exe"], GameArchetype::CpuBound),
+        game("cod", "Call of Duty / Warzone", &["cod.exe", "ModernWarfare.exe"], GameArchetype::GpuBound),
+        game("rocketleague", "Rocket League", &["RocketLeague.exe"], GameArchetype::CpuBound),
+        game("marvelrivals", "Marvel Rivals", &["Marvel-Win64-Shipping.exe"], GameArchetype::GpuBound),
+        game("deadlock", "Deadlock", &["project8.exe"], GameArchetype::CpuBound),
+        game("eldenring", "Elden Ring", &["eldenring.exe"], GameArchetype::GpuBound),
+        game("cyberpunk", "Cyberpunk 2077", &["Cyberpunk2077.exe"], GameArchetype::GpuBound),
+        game("helldivers2", "Helldivers 2", &["helldivers2.exe"], GameArchetype::GpuBound),
+        game("rust", "Rust", &["RustClient.exe"], GameArchetype::CpuBound),
+        game("tarkov", "Escape from Tarkov", &["EscapeFromTarkov.exe"], GameArchetype::CpuBound),
+        game("destiny2", "Destiny 2", &["destiny2.exe"], GameArchetype::GpuBound),
+        game("genshin", "Genshin Impact", &["GenshinImpact.exe"], GameArchetype::GpuBound),
+        game("roblox", "Roblox", &["RobloxPlayerBeta.exe"], GameArchetype::Auto),
+        game("minecraft", "Minecraft", &["Minecraft.Windows.exe"], GameArchetype::CpuBound),
     ]
+}
+
+/// Parses a human-readable hotkey string (e.g. `"Alt+Shift+O"`, `"Ctrl+F9"`, `"F8"`) into
+/// Win32 `(RegisterHotKey modifiers, virtual_key)`.
+pub fn parse_hotkey(spec: &str) -> Option<(u32, u32)> {
+    const MOD_ALT: u32 = 0x0001;
+    const MOD_CONTROL: u32 = 0x0002;
+    const MOD_SHIFT: u32 = 0x0004;
+    const MOD_NOREPEAT: u32 = 0x4000;
+
+    let mut mods = 0u32;
+    let mut vk: Option<u32> = None;
+
+    for raw in spec.split('+') {
+        let tok = raw.trim().to_ascii_uppercase();
+        if tok.is_empty() {
+            continue;
+        }
+        match tok.as_str() {
+            "ALT" => mods |= MOD_ALT,
+            "CTRL" | "CONTROL" => mods |= MOD_CONTROL,
+            "SHIFT" => mods |= MOD_SHIFT,
+            "INSERT" | "INS" => vk = Some(0x2D),
+            "DELETE" | "DEL" => vk = Some(0x2E),
+            "HOME" => vk = Some(0x24),
+            "END" => vk = Some(0x23),
+            "PGUP" | "PAGEUP" => vk = Some(0x21),
+            "PGDN" | "PAGEDOWN" => vk = Some(0x22),
+            "PAUSE" => vk = Some(0x13),
+            _ if tok.starts_with('F') && tok.len() >= 2 => {
+                if let Ok(n) = tok[1..].parse::<u32>() {
+                    if (1..=12).contains(&n) {
+                        vk = Some(0x6F + n); // VK_F1 = 0x70
+                    }
+                }
+            }
+            _ if tok.starts_with("NUMPAD") && tok.len() == 7 => {
+                if let Ok(n) = tok[6..].parse::<u32>() {
+                    if n <= 9 {
+                        vk = Some(0x60 + n); // VK_NUMPAD0 = 0x60
+                    }
+                }
+            }
+            _ if tok.len() == 1 => {
+                let b = tok.as_bytes()[0];
+                if b.is_ascii_uppercase() || b.is_ascii_digit() {
+                    vk = Some(b as u32);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let key = vk?;
+    // Require at least one modifier for non-function keys so normal typing is never stolen
+    let is_fn_or_nav = (0x70..=0x7B).contains(&key)
+        || matches!(key, 0x21..=0x24 | 0x2D | 0x2E | 0x13 | 0x60..=0x69);
+    if mods == 0 && !is_fn_or_nav {
+        return None;
+    }
+    Some((mods | MOD_NOREPEAT, key))
+}
+
+/// Formats Win32 `(modifiers, vk)` into a canonical human-readable hotkey label.
+pub fn format_hotkey(mods: u32, vk: u32) -> Option<String> {
+    const MOD_ALT: u32 = 0x0001;
+    const MOD_CONTROL: u32 = 0x0002;
+    const MOD_SHIFT: u32 = 0x0004;
+
+    let key_name = match vk {
+        0x30..=0x39 | 0x41..=0x5A => ((vk as u8) as char).to_string(),
+        0x70..=0x7B => format!("F{}", vk - 0x6F),
+        0x60..=0x69 => format!("Numpad{}", vk - 0x60),
+        0x2D => "Insert".into(),
+        0x2E => "Delete".into(),
+        0x24 => "Home".into(),
+        0x23 => "End".into(),
+        0x21 => "PgUp".into(),
+        0x22 => "PgDn".into(),
+        0x13 => "Pause".into(),
+        _ => return None,
+    };
+
+    let clean_mods = mods & (MOD_ALT | MOD_CONTROL | MOD_SHIFT);
+    let is_fn_or_nav = (0x70..=0x7B).contains(&vk)
+        || matches!(vk, 0x21..=0x24 | 0x2D | 0x2E | 0x13 | 0x60..=0x69);
+    if clean_mods == 0 && !is_fn_or_nav {
+        return None;
+    }
+
+    let mut parts: Vec<String> = Vec::with_capacity(4);
+    if (clean_mods & MOD_CONTROL) != 0 {
+        parts.push("Ctrl".into());
+    }
+    if (clean_mods & MOD_ALT) != 0 {
+        parts.push("Alt".into());
+    }
+    if (clean_mods & MOD_SHIFT) != 0 {
+        parts.push("Shift".into());
+    }
+    parts.push(key_name);
+    Some(parts.join("+"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_bound_archetype_defaults_to_uncapped_while_gpu_bound_uses_global_cap() {
+        let cfg = AppConfig::default();
+        let val = cfg.games.iter().find(|g| g.id == "valorant").unwrap();
+        let cp = cfg.games.iter().find(|g| g.id == "cyberpunk").unwrap();
+        assert_eq!(cfg.effective_cpu_mhz(Some(val)), 0);
+        assert_eq!(cfg.effective_cpu_mhz(Some(cp)), cfg.target_cpu_mhz);
+    }
+
+    #[test]
+    fn hotkey_parse_and_format_roundtrip() {
+        let (m, vk) = parse_hotkey("Alt+Shift+O").expect("should parse Alt+Shift+O");
+        assert_eq!(vk, 0x4F);
+        assert_eq!(format_hotkey(m, vk).as_deref(), Some("Alt+Shift+O"));
+
+        let (m2, vk2) = parse_hotkey("Ctrl+Alt+F9").expect("should parse Ctrl+Alt+F9");
+        assert_eq!(vk2, 0x78);
+        assert_eq!(format_hotkey(m2, vk2).as_deref(), Some("Ctrl+Alt+F9"));
+
+        let (m3, vk3) = parse_hotkey("F8").expect("function key alone should parse");
+        assert_eq!(format_hotkey(m3, vk3).as_deref(), Some("F8"));
+
+        // Bare letter without modifier must be rejected so normal typing isn't stolen
+        assert!(parse_hotkey("A").is_none());
+    }
 }

@@ -76,10 +76,21 @@ const LAUNCHER_HELPER_EXES: &[&str] = &[
     "epicgameslauncher.exe",
     "epicwebhelper.exe",
     "eosoverlayrenderer-win64-shipping.exe",
+    "riot client.exe",
     "riotclientservices.exe",
     "riotclientux.exe",
     "riotclientuxrender.exe",
+    "riotclientelectron.exe",
+    "riotclientfoundation.exe",
     "riotclientcrashhandler.exe",
+    "eadesktop.exe",
+    "eabackgroundservice.exe",
+    "ealaunchhelper.exe",
+    "upc.exe",
+    "ubisoftconnect.exe",
+    "battle.net.exe",
+    "agent.exe",
+    "galaxyclient.exe",
     "vgc.exe",
     "vgtray.exe",
     "crashpad_handler.exe",
@@ -954,6 +965,11 @@ pub fn is_library_game_path(exe: &str, full_path: &str) -> bool {
         return false;
     }
     let path_l = full_path.to_ascii_lowercase();
+    if path_l.contains("\\riot games\\riot client\\")
+        || path_l.contains("\\ubisoft game launcher\\") && !path_l.contains("\\games\\")
+    {
+        return false;
+    }
     GAME_LIBRARY_MARKERS.iter().any(|m| path_l.contains(m))
 }
 
@@ -1428,9 +1444,109 @@ pub fn set_windows_game_mode(enable: bool) -> bool {
     }
 }
 
+/// Reads AC/Battery state via Win32 `GetSystemPowerStatus`.
+/// Returns `(on_ac_power, battery_percent)` (`battery_percent` is `None` on desktops with no battery).
+pub fn get_ac_battery_status() -> (bool, Option<u8>) {
+    #[repr(C)]
+    struct SystemPowerStatus {
+        ac_line_status: u8,
+        battery_flag: u8,
+        battery_life_percent: u8,
+        system_status_flag: u8,
+        battery_life_time: u32,
+        battery_full_life_time: u32,
+    }
+    type FnGetSystemPowerStatus = unsafe extern "system" fn(*mut SystemPowerStatus) -> i32;
+
+    if let Ok(k32) = unsafe { Library::new("kernel32.dll") } {
+        if let Ok(f) = unsafe { k32.get::<FnGetSystemPowerStatus>(b"GetSystemPowerStatus\0") } {
+            let mut s = SystemPowerStatus {
+                ac_line_status: 1,
+                battery_flag: 0,
+                battery_life_percent: 255,
+                system_status_flag: 0,
+                battery_life_time: u32::MAX,
+                battery_full_life_time: u32::MAX,
+            };
+            if unsafe { f(&mut s) } != 0 {
+                let on_ac = s.ac_line_status != 0;
+                let no_battery = (s.battery_flag & 128) != 0 || s.battery_life_percent > 100;
+                let pct = if no_battery {
+                    None
+                } else {
+                    Some(s.battery_life_percent)
+                };
+                return (on_ac, pct);
+            }
+        }
+    }
+    (true, None)
+}
+
+/// Queries the primary display's current refresh rate and maximum supported refresh rate
+/// at the active `(width, height)` resolution via `EnumDisplaySettingsW`.
+pub fn query_primary_refresh_rate() -> Option<(u32, u32)> {
+    const ENUM_CURRENT_SETTINGS: u32 = u32::MAX;
+    #[repr(C)]
+    struct DevModeW {
+        dm_device_name: [u16; 32],
+        dm_spec_version: u16,
+        dm_driver_version: u16,
+        dm_size: u16,
+        dm_driver_extra: u16,
+        dm_fields: u32,
+        _union_pad: [u8; 16],
+        dm_color: i16,
+        dm_duplex: i16,
+        dm_y_resolution: i16,
+        dm_tt_option: i16,
+        dm_collate: i16,
+        dm_form_name: [u16; 32],
+        dm_log_pixels: u16,
+        dm_bits_per_pel: u32,
+        dm_pels_width: u32,
+        dm_pels_height: u32,
+        dm_display_flags: u32,
+        dm_display_frequency: u32,
+        _tail: [u32; 8],
+    }
+    type FnEnumDisplaySettingsW =
+        unsafe extern "system" fn(*const u16, u32, *mut DevModeW) -> i32;
+
+    let u32_lib = unsafe { Library::new("user32.dll").ok()? };
+    let f = unsafe { u32_lib.get::<FnEnumDisplaySettingsW>(b"EnumDisplaySettingsW\0").ok()? };
+
+    let mut cur: DevModeW = unsafe { std::mem::zeroed() };
+    cur.dm_size = std::mem::size_of::<DevModeW>() as u16;
+    if unsafe { f(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut cur) } == 0 {
+        return None;
+    }
+    let cur_hz = cur.dm_display_frequency;
+    let cur_w = cur.dm_pels_width;
+    let cur_h = cur.dm_pels_height;
+    if cur_hz == 0 || cur_w == 0 || cur_h == 0 {
+        return None;
+    }
+
+    let mut max_hz = cur_hz;
+    let mut mode_idx = 0u32;
+    while mode_idx < 512 {
+        let mut dm: DevModeW = unsafe { std::mem::zeroed() };
+        dm.dm_size = std::mem::size_of::<DevModeW>() as u16;
+        if unsafe { f(std::ptr::null(), mode_idx, &mut dm) } == 0 {
+            break;
+        }
+        if dm.dm_pels_width == cur_w && dm.dm_pels_height == cur_h && dm.dm_display_frequency > max_hz {
+            max_hz = dm.dm_display_frequency;
+        }
+        mode_idx += 1;
+    }
+    Some((cur_hz, max_hz))
+}
+
 /// Runs a fast, zero-driver read-only audit of Windows gaming & latency settings.
 pub fn audit_windows_gaming_health(gaming_plan_ready: bool) -> Vec<HealthCheckItem> {
-    let mut out = Vec::with_capacity(6);
+    let mut out = Vec::with_capacity(7);
 
     // 1. Windows Game Mode
     let gm_val = read_reg_dword(
@@ -1530,6 +1646,24 @@ pub fn audit_windows_gaming_health(gaming_plan_ready: bool) -> Vec<HealthCheckIt
         toggle_label: None,
     });
 
+    // 7. Primary Monitor Refresh Rate Guard
+    if let Some((cur_hz, max_hz)) = query_primary_refresh_rate() {
+        let below_max = max_hz > cur_hz + 5;
+        out.push(HealthCheckItem {
+            id: "display_hz",
+            title: "Display Refresh Rate Guard",
+            detail: if below_max {
+                format!(
+                    "Running {cur_hz} Hz on a {max_hz} Hz panel — raise in Windows Settings → Display → Advanced"
+                )
+            } else {
+                format!("Running at native maximum {cur_hz} Hz ({max_hz} Hz max at current resolution)")
+            },
+            status: if below_max { HealthStatus::Warning } else { HealthStatus::Optimal },
+            toggle_label: None,
+        });
+    }
+
     out
 }
 
@@ -1538,11 +1672,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn riot_client_is_ignored_while_valorant_is_detected() {
+        assert!(!is_library_game_path(
+            "Riot Client.exe",
+            r"C:\Riot Games\Riot Client\Riot Client.exe"
+        ));
+        assert!(!is_library_game_path(
+            "RiotClientUx.exe",
+            r"C:\Riot Games\Riot Client\UX\RiotClientUx.exe"
+        ));
+        assert!(is_library_game_path(
+            "VALORANT-Win64-Shipping.exe",
+            r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe"
+        ));
+    }
+
+    #[test]
     fn gaming_health_audit_returns_all_checks() {
         let items = audit_windows_gaming_health(true);
-        assert_eq!(items.len(), 6);
+        assert!(items.len() >= 6);
         assert!(items.iter().any(|i| i.id == "game_mode"));
         assert!(items.iter().any(|i| i.id == "mouse_accel"));
+        let (_ac, _pct) = get_ac_battery_status();
+        let _hz = query_primary_refresh_rate();
     }
 
     #[test]

@@ -2,8 +2,8 @@
 1 24 "app.manifest"
 
 1 VERSIONINFO
-FILEVERSION     1,0,0,0
-PRODUCTVERSION  1,0,0,0
+FILEVERSION     1,1,0,0
+PRODUCTVERSION  1,1,0,0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          0x40004L
@@ -16,11 +16,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "FrameGuardia"
             VALUE "FileDescription",  "FrameGuardia - Universal Gaming Thermal, CPU Sets & ETW Controller"
-            VALUE "FileVersion",      "1.0.0"
+            VALUE "FileVersion",      "1.1.0"
             VALUE "InternalName",     "frameguardia.exe"
             VALUE "OriginalFilename", "frameguardia.exe"
             VALUE "ProductName",      "FrameGuardia"
-            VALUE "ProductVersion",   "v1.0.0"
+            VALUE "ProductVersion",   "v1.1.0"
         END
     END
     BLOCK "VarFileInfo"

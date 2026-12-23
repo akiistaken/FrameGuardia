@@ -11,8 +11,9 @@ use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS};
 use windows_sys::Win32::System::Diagnostics::Etw::{
     CloseTrace, ControlTraceW, EnableTraceEx2, OpenTraceW, ProcessTrace, StartTraceW,
-    CONTROLTRACE_HANDLE, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_RECORD,
-    EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES,
+    CONTROLTRACE_HANDLE, ENABLE_TRACE_PARAMETERS, ENABLE_TRACE_PARAMETERS_VERSION_2,
+    EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_FILTER_DESCRIPTOR, EVENT_FILTER_TYPE_PID,
+    EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES,
     EVENT_TRACE_REAL_TIME_MODE, PROCESSTRACE_HANDLE, PROCESS_TRACE_MODE_EVENT_RECORD,
     PROCESS_TRACE_MODE_REAL_TIME, TRACE_LEVEL_INFORMATION, WNODE_FLAG_TRACED_GUID,
 };
@@ -278,6 +279,7 @@ impl FrameState {
                 let in_us = qpc_delta_to_us_with_freq(ts - in_qpc, freq);
                 if (100..250_000).contains(&in_us) {
                     self.last_input_us = in_us;
+                    LAST_INPUT_CONSUMED_QPC.store(ts, Ordering::Relaxed);
                 }
             }
         }
@@ -453,8 +455,11 @@ impl FrameState {
 static QPC_FREQ: AtomicU64 = AtomicU64::new(10_000_000);
 static OWN_PID: AtomicU32 = AtomicU32::new(0);
 static TARGET_PID: AtomicU32 = AtomicU32::new(0);
+static FILTERED_PID: AtomicU32 = AtomicU32::new(u32::MAX);
+static SESSION_HANDLE_VAL: AtomicU64 = AtomicU64::new(0);
 static FOREGROUND_PID: AtomicU32 = AtomicU32::new(0);
 static PENDING_INPUT_QPC: AtomicU64 = AtomicU64::new(0);
+static LAST_INPUT_CONSUMED_QPC: AtomicU64 = AtomicU64::new(0);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static FRAME_STATE: Mutex<FrameState> = Mutex::new(FrameState::new());
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
@@ -469,9 +474,17 @@ fn query_qpc() -> u64 {
 }
 
 /// Fast lock-free check used by `WM_INPUT` before calling `GetRawInputData`.
+/// Rate-limits capture to ~1 sample per 800ms (matching HUD refresh) so high-polling
+/// 1000Hz–8000Hz mice never flood FrameGuardia with `GetRawInputData` syscalls during gameplay.
 #[inline(always)]
 pub fn wants_input_timestamp() -> bool {
     if !RUNNING.load(Ordering::Relaxed) {
+        return false;
+    }
+    let freq = QPC_FREQ.load(Ordering::Relaxed).max(1);
+    let now = query_qpc();
+    let last_done = LAST_INPUT_CONSUMED_QPC.load(Ordering::Relaxed);
+    if last_done > 0 && now.saturating_sub(last_done) < (freq.saturating_mul(4) / 5) {
         return false;
     }
     let pending = PENDING_INPUT_QPC.load(Ordering::Relaxed);
@@ -479,8 +492,7 @@ pub fn wants_input_timestamp() -> bool {
         return true;
     }
     // Allow replacing a stale pending timestamp (> 500ms old) if no frame arrived
-    let now = query_qpc();
-    let stale_ticks = QPC_FREQ.load(Ordering::Relaxed) / 2;
+    let stale_ticks = freq / 2;
     now.saturating_sub(pending) > stale_ticks
 }
 
@@ -557,9 +569,15 @@ impl FpsMonitor {
                 st.reset_all(target);
             }
             PENDING_INPUT_QPC.store(0, Ordering::Relaxed);
+            LAST_INPUT_CONSUMED_QPC.store(0, Ordering::Relaxed);
             self.smooth_render_ms = 0.0;
             self.smooth_input_ms = 0.0;
             self.cached = FrameMetrics::default();
+            // Dynamically update kernel-level PID filter on the live ETW session
+            let hval = SESSION_HANDLE_VAL.load(Ordering::Relaxed);
+            if self.active && hval != 0 && FILTERED_PID.load(Ordering::Relaxed) != target {
+                let _ = apply_etw_providers(CONTROLTRACE_HANDLE { Value: hval }, target);
+            }
         }
 
         // Reap worker if it exited unexpectedly (e.g., ETW session interrupted)
@@ -646,6 +664,8 @@ impl FpsMonitor {
             return;
         }
         RUNNING.store(false, Ordering::SeqCst);
+        SESSION_HANDLE_VAL.store(0, Ordering::Relaxed);
+        FILTERED_PID.store(u32::MAX, Ordering::Relaxed);
         stop_etw_session();
         if let Some(h) = self.worker.take() {
             let _ = h.join();
@@ -844,6 +864,79 @@ fn classify_dxgkrnl_present_info(user_data: *const std::ffi::c_void, len: u16) -
     }
 }
 
+fn enable_provider_with_optional_pid(
+    session: CONTROLTRACE_HANDLE,
+    provider: &GUID,
+    keywords: u64,
+    pid: u32,
+) -> u32 {
+    unsafe {
+        if pid != 0 {
+            let pid_val = pid;
+            let mut filter = EVENT_FILTER_DESCRIPTOR {
+                Ptr: (&pid_val as *const u32) as u64,
+                Size: std::mem::size_of::<u32>() as u32,
+                Type: EVENT_FILTER_TYPE_PID,
+            };
+            let params = ENABLE_TRACE_PARAMETERS {
+                Version: ENABLE_TRACE_PARAMETERS_VERSION_2,
+                EnableProperty: 0,
+                ControlFlags: 0,
+                SourceId: GUID {
+                    data1: 0,
+                    data2: 0,
+                    data3: 0,
+                    data4: [0; 8],
+                },
+                EnableFilterDesc: &mut filter,
+                FilterDescCount: 1,
+            };
+            let rc = EnableTraceEx2(
+                session,
+                provider,
+                EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                TRACE_LEVEL_INFORMATION as u8,
+                keywords,
+                0,
+                0,
+                &params,
+            );
+            if rc == ERROR_SUCCESS {
+                return ERROR_SUCCESS;
+            }
+        }
+        // Fallback / global foreground mode (pid == 0): unfiltered with user-mode PID guard
+        EnableTraceEx2(
+            session,
+            provider,
+            EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+            TRACE_LEVEL_INFORMATION as u8,
+            keywords,
+            0,
+            0,
+            std::ptr::null(),
+        )
+    }
+}
+
+fn apply_etw_providers(session: CONTROLTRACE_HANDLE, pid: u32) -> Result<(), String> {
+    // 1. Primary: Microsoft-Windows-DXGI Events keyword (0x2) -> Present (42/43) & MPO (55/56)
+    let en_dxgi = enable_provider_with_optional_pid(session, &DXGI_PROVIDER_GUID, DXGI_KEYWORD_EVENTS, pid);
+    if en_dxgi != ERROR_SUCCESS {
+        return Err(format!("EnableTraceEx2(DXGI) failed (Win32 error {en_dxgi})"));
+    }
+
+    // 2. Best-effort: Microsoft-Windows-D3D9 Events keyword (0x2) -> Present (1/2)
+    let _ = enable_provider_with_optional_pid(session, &D3D9_PROVIDER_GUID, D3D9_KEYWORD_EVENTS, pid);
+
+    // 3. Best-effort fallback & PresentMode: Microsoft-Windows-DxgKrnl Present keyword (0x0800_0000)
+    // Kernel PID filtering drops all non-game DWM/browser presentation noise before reaching our thread.
+    let _ = enable_provider_with_optional_pid(session, &DXGKRNL_PROVIDER_GUID, DXGKRNL_KEYWORD_PRESENT, pid);
+
+    FILTERED_PID.store(pid, Ordering::Relaxed);
+    Ok(())
+}
+
 fn run_etw_consumer() -> Result<(), String> {
     let mut wide = session_wide();
     let (mut buf, _) = alloc_properties_buffer();
@@ -865,46 +958,14 @@ fn run_etw_consumer() -> Result<(), String> {
             return Err(format!("StartTraceW failed (Win32 error {st})"));
         }
 
-        // 1. Primary: Microsoft-Windows-DXGI Events keyword (0x2) -> Present (42/43) & MPO (55/56)
-        let en_dxgi = EnableTraceEx2(
-            session_handle,
-            &DXGI_PROVIDER_GUID,
-            EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-            TRACE_LEVEL_INFORMATION as u8,
-            DXGI_KEYWORD_EVENTS,
-            0,
-            0,
-            std::ptr::null(),
-        );
-        if en_dxgi != ERROR_SUCCESS {
+        SESSION_HANDLE_VAL.store(session_handle.Value, Ordering::Relaxed);
+        let init_pid = TARGET_PID.load(Ordering::Relaxed);
+        if let Err(err) = apply_etw_providers(session_handle, init_pid) {
+            SESSION_HANDLE_VAL.store(0, Ordering::Relaxed);
+            FILTERED_PID.store(u32::MAX, Ordering::Relaxed);
             stop_etw_session();
-            return Err(format!("EnableTraceEx2(DXGI) failed (Win32 error {en_dxgi})"));
+            return Err(err);
         }
-
-        // 2. Best-effort: Microsoft-Windows-D3D9 Events keyword (0x2) -> Present (1/2)
-        let _ = EnableTraceEx2(
-            session_handle,
-            &D3D9_PROVIDER_GUID,
-            EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-            TRACE_LEVEL_INFORMATION as u8,
-            D3D9_KEYWORD_EVENTS,
-            0,
-            0,
-            std::ptr::null(),
-        );
-
-        // 3. Best-effort fallback: Microsoft-Windows-DxgKrnl Present keyword (0x0800_0000)
-        // Covers OpenGL & native Vulkan games that do not present through DXGI/D3D9.
-        let _ = EnableTraceEx2(
-            session_handle,
-            &DXGKRNL_PROVIDER_GUID,
-            EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-            TRACE_LEVEL_INFORMATION as u8,
-            DXGKRNL_KEYWORD_PRESENT,
-            0,
-            0,
-            std::ptr::null(),
-        );
 
         let mut logfile: EVENT_TRACE_LOGFILEW = std::mem::zeroed();
         logfile.LoggerName = wide.as_mut_ptr();
@@ -914,12 +975,16 @@ fn run_etw_consumer() -> Result<(), String> {
 
         let trace_handle: PROCESSTRACE_HANDLE = OpenTraceW(&mut logfile);
         if trace_handle.Value == u64::MAX {
+            SESSION_HANDLE_VAL.store(0, Ordering::Relaxed);
+            FILTERED_PID.store(u32::MAX, Ordering::Relaxed);
             stop_etw_session();
             return Err("OpenTraceW failed for ETW real-time session".into());
         }
 
         let _ = ProcessTrace(&trace_handle, 1, std::ptr::null(), std::ptr::null());
         let _ = CloseTrace(trace_handle);
+        SESSION_HANDLE_VAL.store(0, Ordering::Relaxed);
+        FILTERED_PID.store(u32::MAX, Ordering::Relaxed);
         stop_etw_session();
     }
     Ok(())

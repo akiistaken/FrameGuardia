@@ -18,7 +18,7 @@ mod tray;
 mod ui;
 mod updater;
 
-use config::OverlayAnchor;
+use config::{parse_hotkey, OverlayAnchor};
 use crosshair::CrosshairOverlay;
 use engine::{FrameGuardiaEngine, TickOutcome, ToastPayload};
 use overlay::PerformanceOverlay;
@@ -54,16 +54,19 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowLongPtrW, PostMessageW, PostQuitMessage, RegisterClassW, SetWindowLongPtrW,
-    TranslateMessage, CREATESTRUCTW, GWLP_USERDATA, MSG, RI_MOUSE_LEFT_BUTTON_DOWN,
-    RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP, WM_APP, WM_CREATE, WM_DESTROY,
-    WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
+    SetWindowLongPtrW, TranslateMessage, CREATESTRUCTW, GWLP_USERDATA, MSG,
+    RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP, WM_APP,
+    WM_CREATE, WM_DESTROY, WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+    WM_POWERBROADCAST, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
 };
 
 const HOST_CLASS: &str = "FrameGuardia_HostController_v2";
 const WM_ENGINE_TICK: u32 = WM_APP + 1;
 const HOTKEY_OVERLAY_ID: i32 = 0x4647;
 const HOTKEY_CROSSHAIR_ID: i32 = 0x4648;
+const TIMER_CURSOR_POLL: usize = 0x4649;
+const PBT_APMPOWERSTATUSCHANGE: usize = 0x000A;
 
 struct AppController {
     host_hwnd: HWND,
@@ -78,6 +81,10 @@ struct AppController {
     dash_hwnd: HWND,
     raw_input_active: bool,
     xhair_hide_on_ads: bool,
+    xhair_hide_on_cursor: bool,
+    cursor_timer_active: bool,
+    bound_ov_hotkey: String,
+    bound_xh_hotkey: String,
 }
 
 impl AppController {
@@ -132,6 +139,57 @@ impl AppController {
         }
     }
 
+    fn set_cursor_timer_enabled(&mut self, enable: bool) {
+        if self.cursor_timer_active == enable {
+            return;
+        }
+        unsafe {
+            if enable {
+                SetTimer(self.host_hwnd, TIMER_CURSOR_POLL, 150, None);
+            } else {
+                KillTimer(self.host_hwnd, TIMER_CURSOR_POLL);
+            }
+        }
+        self.cursor_timer_active = enable;
+    }
+
+    fn sync_hotkeys(&mut self, ov_spec: &str, xh_spec: &str) {
+        if self.bound_ov_hotkey != ov_spec {
+            unsafe {
+                UnregisterHotKey(self.host_hwnd, HOTKEY_OVERLAY_ID);
+            }
+            let (mods, vk) =
+                parse_hotkey(ov_spec).unwrap_or((MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 0x4F));
+            let ok = unsafe { RegisterHotKey(self.host_hwnd, HOTKEY_OVERLAY_ID, mods, vk) != 0 };
+            self.bound_ov_hotkey = ov_spec.to_string();
+            if !ok {
+                if let Ok(mut e) = self.engine.lock() {
+                    e.log(
+                        "warn",
+                        format!("Overlay hotkey '{ov_spec}' already in use by another app"),
+                    );
+                }
+            }
+        }
+        if self.bound_xh_hotkey != xh_spec {
+            unsafe {
+                UnregisterHotKey(self.host_hwnd, HOTKEY_CROSSHAIR_ID);
+            }
+            let (mods, vk) =
+                parse_hotkey(xh_spec).unwrap_or((MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 0x43));
+            let ok = unsafe { RegisterHotKey(self.host_hwnd, HOTKEY_CROSSHAIR_ID, mods, vk) != 0 };
+            self.bound_xh_hotkey = xh_spec.to_string();
+            if !ok {
+                if let Ok(mut e) = self.engine.lock() {
+                    e.log(
+                        "warn",
+                        format!("Crosshair hotkey '{xh_spec}' already in use by another app"),
+                    );
+                }
+            }
+        }
+    }
+
     fn sync_overlay_now(&mut self, repaint_dash: bool) {
         // Persist custom position if the user finished dragging the unlocked overlay
         if let Some((nx, ny)) = self.overlay.take_dragged_position() {
@@ -144,7 +202,7 @@ impl AppController {
             }
         }
 
-        let need_raw = if let Ok(eng) = self.engine.lock() {
+        let (need_raw, need_cursor_timer, ov_hk, xh_hk) = if let Ok(eng) = self.engine.lock() {
             let visible = eng.should_show_overlay();
             self.overlay.update(
                 visible,
@@ -155,6 +213,7 @@ impl AppController {
             );
             let xh_vis = eng.should_show_crosshair();
             self.xhair_hide_on_ads = xh_vis && eng.config.crosshair.hide_on_ads;
+            self.xhair_hide_on_cursor = xh_vis && eng.config.crosshair.hide_on_cursor;
             self.crosshair.update(xh_vis, &eng.config.crosshair);
             if repaint_dash && !self.dash_hwnd.is_null() {
                 DashboardWindow::notify_state_changed(
@@ -164,11 +223,20 @@ impl AppController {
                     self.crosshair.is_visible(),
                 );
             }
-            eng.needs_raw_input_sink()
+            (
+                eng.needs_raw_input_sink(),
+                self.xhair_hide_on_cursor,
+                eng.config.overlay.hotkey.clone(),
+                eng.config.crosshair.hotkey.clone(),
+            )
         } else {
-            false
+            (false, false, String::new(), String::new())
         };
         self.set_raw_input_enabled(need_raw);
+        self.set_cursor_timer_enabled(need_cursor_timer);
+        if !ov_hk.is_empty() && !xh_hk.is_empty() {
+            self.sync_hotkeys(&ov_hk, &xh_hk);
+        }
     }
 
     fn handle_tick(&mut self, repaint_dash: bool) {
@@ -237,6 +305,7 @@ impl AppController {
 
     fn shutdown_and_exit(&mut self) {
         self.set_raw_input_enabled(false);
+        self.set_cursor_timer_enabled(false);
         self.overlay.hide();
         self.crosshair.hide();
         self.toast.dismiss();
@@ -336,6 +405,10 @@ fn main() {
         dash_hwnd: std::ptr::null_mut(),
         raw_input_active: false,
         xhair_hide_on_ads: false,
+        xhair_hide_on_cursor: false,
+        cursor_timer_active: false,
+        bound_ov_hotkey: String::new(),
+        bound_xh_hotkey: String::new(),
     });
     let ctrl_ptr = Box::into_raw(ctrl);
 
@@ -362,22 +435,7 @@ fn main() {
         return;
     }
 
-    // Global hotkeys: Alt+Shift+O (Overlay) & Alt+Shift+C (Crosshair)
-    unsafe {
-        RegisterHotKey(
-            host_hwnd,
-            HOTKEY_OVERLAY_ID,
-            MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
-            0x4F, // 'O'
-        );
-        RegisterHotKey(
-            host_hwnd,
-            HOTKEY_CROSSHAIR_ID,
-            MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
-            0x43, // 'C'
-        );
-    }
-
+    // Dynamic global hotkeys & initial sync (bound from config via sync_overlay_now)
     unsafe {
         let app = &mut *ctrl_ptr;
         if !start_minimized {
@@ -525,6 +583,26 @@ unsafe extern "system" fn host_wnd_proc(
         WM_INPUT => {
             handle_raw_input(app, lparam);
             0
+        }
+        WM_TIMER => {
+            if wparam == TIMER_CURSOR_POLL {
+                app.crosshair.poll_cursor_visibility(app.xhair_hide_on_cursor);
+            }
+            0
+        }
+        WM_POWERBROADCAST => {
+            if wparam == PBT_APMPOWERSTATUSCHANGE {
+                let toast = app
+                    .engine
+                    .lock()
+                    .ok()
+                    .and_then(|mut e| e.handle_power_broadcast());
+                if let Some(t) = toast {
+                    app.toast.show(&t);
+                }
+                app.sync_overlay_now(true);
+            }
+            1
         }
         WM_ENGINE_TICK => {
             app.handle_tick(wparam != 0);

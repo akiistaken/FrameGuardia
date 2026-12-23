@@ -3,12 +3,14 @@
 
 use crate::canvas::{Align, FontSet, Rect, Surface};
 use crate::config::{
-    AppConfig, CrosshairMode, CrosshairShape, OverlayAnchor, OverlayLayout, OverlayVisibility,
+    format_hotkey, AppConfig, CrosshairMode, CrosshairShape, GameArchetype, OverlayAnchor,
+    OverlayLayout, OverlayVisibility,
 };
 use crate::crosshair::{self, DecodedPng};
 use crate::engine::{format_mhz, FrameGuardiaEngine, ToastPayload};
 use crate::sessions::SessionDiff;
 use crate::system::{HealthStatus, RunningAppInfo};
+use crate::telemetry::BottleneckState;
 use crate::theme::{self, Color, CROSSHAIR_COLOR_PRESETS, OVERLAY_ACCENT_PRESETS};
 use crate::tray::load_app_icon;
 use crate::updater::{
@@ -23,7 +25,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     HBRUSH, HDC, HGDIOBJ, PAINTSTRUCT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_SHIFT,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, LoadCursorW, PostMessageW,
@@ -32,9 +36,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWLP_USERDATA, HTCAPTION, IDC_ARROW, IDC_HAND, ICON_BIG, ICON_SMALL, SM_CXSCREEN, SM_CYSCREEN,
     SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WM_APP, WM_CLOSE,
     WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT,
-    WM_SETFONT, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_MINIMIZEBOX,
-    WS_POPUP, WS_TABSTOP, WS_VISIBLE,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN,
+    WM_PAINT, WM_SETFONT, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
+    WS_MINIMIZEBOX, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
 };
 
 const DASH_CLASS: &str = "FrameGuardia_Dashboard_v2";
@@ -77,6 +81,12 @@ enum OverlaySubTab {
     Crosshair,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HotkeyCaptureTarget {
+    Overlay,
+    Crosshair,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Action {
     DragWindow,
@@ -98,6 +108,7 @@ enum Action {
     ToggleGameEnabled(String),
     CycleGameCap(String),
     CycleGameCoreMode(String),
+    CycleGameArchetype(String),
     DeleteGame(String),
     AddHogSubmit,
     RemoveHog(String),
@@ -168,7 +179,9 @@ enum Action {
     XhairClearPng,
     XhairStepPngSize(i32),
     XhairToggleHideOnAds,
+    XhairToggleHideOnCursor,
     XhairCycleMonitor,
+    StartHotkeyCapture(HotkeyCaptureTarget),
     // Sessions & A/B Compare
     SessionPickA(usize),
     SessionPickB(usize),
@@ -205,6 +218,7 @@ pub struct DashboardWindow {
     scroll_settings: i32,
     compare_a_idx: Option<usize>,
     compare_b_idx: Option<usize>,
+    capturing_hotkey: Option<HotkeyCaptureTarget>,
     width: i32,
     height: i32,
     hits: Vec<HitRegion>,
@@ -265,6 +279,7 @@ impl DashboardWindow {
             scroll_settings: 0,
             compare_a_idx: None,
             compare_b_idx: None,
+            capturing_hotkey: None,
             width: w,
             height: h,
             hits: Vec::with_capacity(96),
@@ -287,7 +302,7 @@ impl DashboardWindow {
 
         let ptr = Box::into_raw(state);
         let class_w = to_wide(DASH_CLASS);
-        let title_w = to_wide("FrameGuardia v1.0.0 — Universal Thermal & Bottleneck Controller");
+        let title_w = to_wide("FrameGuardia v1.1.0 — Universal Thermal & Bottleneck Controller");
 
         let hwnd = unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
@@ -803,13 +818,13 @@ impl DashboardWindow {
         self.push_hit(Rect::new(x, 0, w - 80, 54), Action::DragWindow, false);
 
         let (title, tag) = match self.active_tab {
-            Tab::Overview => ("Overview", "v1.0.0 · RUST"),
-            Tab::Sessions => ("Sessions & A/B Compare", "v1.0.0 · BENCHMARK"),
-            Tab::Games => ("Game Profiles", "v1.0.0 · PROFILES"),
-            Tab::Hogs => ("Background CPU Hogs", "v1.0.0 · PRIORITY GUARD"),
-            Tab::Overlay => ("Performance Overlay", "v1.0.0 · HUD & CROSSHAIR"),
-            Tab::Automation => ("Automation, Cores & Health", "v1.0.0 · ENGINE"),
-            Tab::Settings => ("Settings & Updates", "v1.0.0 · SYSTEM"),
+            Tab::Overview => ("Overview", "v1.1.0 · RUST"),
+            Tab::Sessions => ("Sessions & A/B Compare", "v1.1.0 · BENCHMARK"),
+            Tab::Games => ("Game Profiles", "v1.1.0 · PROFILES"),
+            Tab::Hogs => ("Background CPU Hogs", "v1.1.0 · PRIORITY GUARD"),
+            Tab::Overlay => ("Performance Overlay", "v1.1.0 · HUD & CROSSHAIR"),
+            Tab::Automation => ("Automation, Cores & Health", "v1.1.0 · ENGINE"),
+            Tab::Settings => ("Settings & Updates", "v1.1.0 · SYSTEM"),
         };
 
         surf.draw_text(
@@ -1012,31 +1027,49 @@ impl DashboardWindow {
             Align::Left,
         );
 
-        // 4 Hero Status Rows
+        // 4 Hero Status Rows (including live Bottleneck Coach & AC/Battery status)
+        let bnd_col = match t.bottleneck {
+            BottleneckState::ThermalBound => theme::RED,
+            BottleneckState::CpuBound => theme::AMBER,
+            BottleneckState::GpuBound => theme::CYAN,
+            BottleneckState::Balanced => theme::EMERALD_BRIGHT,
+            BottleneckState::Unknown => theme::DOT_MUTED,
+        };
+        let power_val = match (t.on_ac_power, t.battery_pct) {
+            (true, _) => format!("{} · AC", t.active_power_plan),
+            (false, Some(pct)) => format!("Battery ({pct}%)"),
+            (false, None) => "Battery".into(),
+        };
         let rows: [(&str, String, Color); 4] = [
+            (
+                "Bottleneck Coach",
+                t.bottleneck.badge_label().into(),
+                bnd_col,
+            ),
             (
                 "Thermal Guard",
                 if t.is_throttling { "Step-Down".into() } else { "Optimal".into() },
                 if t.is_throttling { theme::AMBER } else { theme::EMERALD_BRIGHT },
             ),
             (
-                "Power Plan",
-                t.active_power_plan.clone(),
-                if eng.gaming_mode_active { theme::EMERALD_BRIGHT } else { theme::CYAN },
+                "Power Source",
+                power_val,
+                if !t.on_ac_power {
+                    theme::AMBER
+                } else if eng.gaming_mode_active {
+                    theme::EMERALD_BRIGHT
+                } else {
+                    theme::CYAN
+                },
             ),
             (
                 "Background Hogs",
                 format!("{} Tamed", eng.tamer.tamed_count()),
                 if eng.tamer.tamed_count() > 0 { theme::EMERALD_BRIGHT } else { theme::DOT_MUTED },
             ),
-            (
-                "Temp Auto-Clean",
-                if eng.config.auto_clean_temp { "On Launch".into() } else { "Off".into() },
-                if eng.config.auto_clean_temp { theme::EMERALD_BRIGHT } else { theme::DOT_MUTED },
-            ),
         ];
 
-        let mut ry = hero.y + 110;
+        let mut ry = hero.y + 104;
         for (key, val, dc) in &rows {
             surf.fill_circle((hero.x + 19) as f32, (ry + 10) as f32, 3.0, *dc);
             surf.draw_text(
@@ -1053,8 +1086,17 @@ impl DashboardWindow {
                 theme::TEXT_PRIMARY,
                 Align::Right,
             );
-            ry += 28;
+            ry += 26;
         }
+
+        // Actionable 1-line Coach Hint at bottom-left of Hero card
+        surf.draw_text(
+            t.bottleneck.coach_hint(t.present_mode),
+            Rect::new(hero.x + 15, hero.bottom() - 34, hero.w - 116, 20),
+            self.fonts.sans_11,
+            bnd_col,
+            Align::Left,
+        );
 
         // Bottom-right "Profiles >" pill button
         let btn_prof = Rect::new(hero.right() - 92, hero.bottom() - 38, 78, 26);
@@ -1530,11 +1572,36 @@ impl DashboardWindow {
                 );
                 surf.draw_text(
                     &exes_str,
-                    Rect::new(r.x + 28, r.y + 29, (r.w - 384).max(80), 16),
+                    Rect::new(r.x + 28, r.y + 29, (r.w - 486).max(60), 16),
                     self.fonts.mono_11,
                     theme::TEXT_MUTED,
                     Align::Left,
                 );
+
+                // Per-game Workload Archetype cycler pill (CPU-Bound vs GPU-Bound)
+                let arch_col = match g.archetype {
+                    GameArchetype::CpuBound => theme::EMERALD_BRIGHT,
+                    GameArchetype::GpuBound => theme::AMBER,
+                    GameArchetype::Auto => theme::TEXT_SECONDARY,
+                };
+                let arch_r = Rect::new(r.right() - 428, r.y + 14, 90, 26);
+                let hov_ar = hover_match(hover, arch_r);
+                surf.fill_rounded_rect(
+                    arch_r,
+                    7.0,
+                    if hov_ar { theme::BG_PILL_HOVER } else { theme::BG_PILL },
+                    Some(theme::BORDER_STRONG),
+                );
+                surf.draw_text(
+                    g.archetype.label(),
+                    arch_r,
+                    self.fonts.sans_11_bold,
+                    arch_col,
+                    Align::Center,
+                );
+                if arch_r.y >= list.y && arch_r.bottom() <= list.bottom() {
+                    self.push_hit(arch_r, Action::CycleGameArchetype(g.id.clone()), true);
+                }
 
                 // Per-game CPU Sets / Core Mode cycler pill
                 let core_txt = format!("Cores: {}", g.core_mode.label());
@@ -1555,7 +1622,13 @@ impl DashboardWindow {
                 let cap_txt = g
                     .target_cpu_mhz
                     .map(format_mhz)
-                    .unwrap_or_else(|| "Cap: Global".into());
+                    .unwrap_or_else(|| {
+                        if g.archetype == GameArchetype::CpuBound {
+                            "Cap: Uncapped".into()
+                        } else {
+                            "Cap: Global".into()
+                        }
+                    });
                 let cap_r = Rect::new(r.right() - 210, r.y + 14, 108, 26);
                 let hov_c = hover_match(hover, cap_r);
                 surf.fill_rounded_rect(
@@ -1808,12 +1881,30 @@ impl DashboardWindow {
         let c1 = Rect::new(scroll_area.x, y, scroll_area.w, 224);
         surf.fill_rounded_rect(c1, theme::RADIUS_CARD, theme::BG_CARD, Some(theme::BORDER));
         surf.draw_text(
-            &format!("VISIBILITY, LAYOUT & POSITION   ·   HOTKEY: {}", ov.hotkey),
-            Rect::new(c1.x + 15, c1.y + 12, c1.w - 30, 15),
+            "VISIBILITY, LAYOUT & POSITION",
+            Rect::new(c1.x + 15, c1.y + 12, 260, 15),
             self.fonts.sans_11_bold,
             theme::TEXT_MUTED,
             Align::Left,
         );
+        let cap_ov = self.capturing_hotkey == Some(HotkeyCaptureTarget::Overlay);
+        let hk_ov_lbl = if cap_ov {
+            "Press keys… (Esc cancel)".to_string()
+        } else {
+            format!("Hotkey: {} (Rebind)", ov.hotkey)
+        };
+        let hk_ov_r = Rect::new(c1.right() - 224, c1.y + 7, 208, 24);
+        draw_seg_pill(
+            surf,
+            &self.fonts,
+            hk_ov_r,
+            &hk_ov_lbl,
+            cap_ov,
+            hover_match(hover, hk_ov_r),
+        );
+        if hk_ov_r.y >= scroll_area.y && hk_ov_r.bottom() <= scroll_area.bottom() {
+            self.push_hit(hk_ov_r, Action::StartHotkeyCapture(HotkeyCaptureTarget::Overlay), true);
+        }
 
         // Quick Presets row
         surf.draw_text("Quick Presets", Rect::new(c1.x + 15, c1.y + 36, 120, 24), self.fonts.sans_12_semi, theme::TEXT_PRIMARY, Align::Left);
@@ -1899,14 +1990,15 @@ impl DashboardWindow {
         );
         y = c1.bottom() + 12;
 
-        // --- Card 2: Displayed Metrics (22 toggleable stats in 2 columns) ---
-        let metrics_meta: [(u8, &str, bool); 22] = [
+        // --- Card 2: Displayed Metrics (23 toggleable stats in 2 columns) ---
+        let metrics_meta: [(u8, &str, bool); 23] = [
             (0, "Framerate / FPS (ETW, Admin)", ov.metrics.fps),
             (14, "1% Low FPS (Stutter Monitor)", ov.metrics.fps_1_low),
             (19, "0.1% Low FPS (Deep Micro-Stutter)", ov.metrics.fps_0_1_low),
             (15, "Frametime (ms)", ov.metrics.frametime),
             (20, "Frametime Sparkline Graph (Live)", ov.metrics.frametime_graph),
             (21, "PresentMode Flip Badge (iFLIP/cFLIP)", ov.metrics.present_mode),
+            (22, "Bottleneck Coach (CPU/GPU/Thermal)", ov.metrics.bottleneck),
             (16, "Render Latency (ms, GPU Queue)", ov.metrics.render_latency),
             (17, "Input Latency (ms, Click-to-Frame)", ov.metrics.input_latency),
             (18, "Network Ping (ms, 1.1.1.1 ICMP)", ov.metrics.network_ping),
@@ -2139,15 +2231,31 @@ impl DashboardWindow {
         );
         self.push_hit(bg_btn, Action::XhairPreviewBgToggle, true);
 
-        // Right side of Top Card: Visibility + Crosshair Mode + Hotkey
+        // Right side of Top Card: Visibility + Crosshair Mode + Rebindable Hotkey
         let rx = prev_box.right() + 20;
         surf.draw_text(
-            &format!("CROSSHAIR OVERLAY (0.00% IN-GAME CPU)   ·   HOTKEY: {}", xh.hotkey),
-            Rect::new(rx, top_card.y + 14, top_card.right() - rx - 16, 16),
+            "CROSSHAIR OVERLAY (0.00% IN-GAME CPU)",
+            Rect::new(rx, top_card.y + 14, 280, 16),
             self.fonts.sans_11_bold,
             theme::TEXT_MUTED,
             Align::Left,
         );
+        let cap_xh = self.capturing_hotkey == Some(HotkeyCaptureTarget::Crosshair);
+        let hk_xh_lbl = if cap_xh {
+            "Press keys… (Esc)".to_string()
+        } else {
+            format!("Hotkey: {} (Rebind)", xh.hotkey)
+        };
+        let hk_xh_r = Rect::new(top_card.right() - 220, top_card.y + 9, 204, 24);
+        draw_seg_pill(
+            surf,
+            &self.fonts,
+            hk_xh_r,
+            &hk_xh_lbl,
+            cap_xh,
+            hover_match(hover, hk_xh_r),
+        );
+        self.push_hit(hk_xh_r, Action::StartHotkeyCapture(HotkeyCaptureTarget::Crosshair), true);
 
         surf.draw_text("Display Mode", Rect::new(rx, top_card.y + 44, 110, 26), self.fonts.sans_12_semi, theme::TEXT_PRIMARY, Align::Left);
         let mut px = rx + 118;
@@ -2328,24 +2436,27 @@ impl DashboardWindow {
                 hover,
             );
 
-            // Toggle pills: Center Dot, Black Outline, Hide on ADS (RMB), and Monitor Selector
-            let b_dot = Rect::new(bot_card.x + 16, bot_card.y + 160, 126, 28);
-            let b_out = Rect::new(b_dot.right() + 8, bot_card.y + 160, 126, 28);
-            let b_ads = Rect::new(b_out.right() + 8, bot_card.y + 160, 168, 28);
+            // Toggle pills: Center Dot, Black Outline, Hide on ADS (RMB), Hide in Menus (Cursor), Monitor
+            let b_dot = Rect::new(bot_card.x + 16, bot_card.y + 160, 102, 28);
+            let b_out = Rect::new(b_dot.right() + 6, bot_card.y + 160, 102, 28);
+            let b_ads = Rect::new(b_out.right() + 6, bot_card.y + 160, 146, 28);
+            let b_cur = Rect::new(b_ads.right() + 6, bot_card.y + 160, 160, 28);
             let mon_cnt = crosshair::monitor_count();
             let mon_lbl = if xh.monitor_index == 0 {
-                format!("Display: 1/{mon_cnt} (Primary)")
+                format!("Mon 1/{mon_cnt} (Pri)")
             } else {
-                format!("Display: {}/{mon_cnt}", xh.monitor_index + 1)
+                format!("Mon {}/{mon_cnt}", xh.monitor_index + 1)
             };
-            let b_mon = Rect::new(b_ads.right() + 8, bot_card.y + 160, 174, 28);
+            let b_mon = Rect::new(b_cur.right() + 6, bot_card.y + 160, 118, 28);
             draw_seg_pill(surf, &self.fonts, b_dot, "Center Dot", xh.center_dot, hover_match(hover, b_dot));
-            draw_seg_pill(surf, &self.fonts, b_out, "Black Outline", xh.outline, hover_match(hover, b_out));
-            draw_seg_pill(surf, &self.fonts, b_ads, "Hide on ADS (RMB)", xh.hide_on_ads, hover_match(hover, b_ads));
+            draw_seg_pill(surf, &self.fonts, b_out, "Outline", xh.outline, hover_match(hover, b_out));
+            draw_seg_pill(surf, &self.fonts, b_ads, "Hide ADS (RMB)", xh.hide_on_ads, hover_match(hover, b_ads));
+            draw_seg_pill(surf, &self.fonts, b_cur, "Hide on Cursor", xh.hide_on_cursor, hover_match(hover, b_cur));
             draw_seg_pill(surf, &self.fonts, b_mon, &mon_lbl, xh.monitor_index > 0, hover_match(hover, b_mon));
             self.push_hit(b_dot, Action::XhairToggleDot, true);
             self.push_hit(b_out, Action::XhairToggleOutline, true);
             self.push_hit(b_ads, Action::XhairToggleHideOnAds, true);
+            self.push_hit(b_cur, Action::XhairToggleHideOnCursor, true);
             self.push_hit(b_mon, Action::XhairCycleMonitor, true);
 
             // 6 High-Contrast Esports Color Swatches
@@ -2929,8 +3040,13 @@ impl DashboardWindow {
                     } else {
                         format!(" · Avg {} MHz", rec.avg_cpu_mhz)
                     };
+                    let bnd_tag = if !rec.dominant_bottleneck.is_empty() && rec.dominant_bottleneck != "--" {
+                        format!(" · {}", rec.dominant_bottleneck)
+                    } else {
+                        String::new()
+                    };
                     surf.draw_text(
-                        &format!("{fps_part}{therm_part}"),
+                        &format!("{fps_part}{therm_part}{bnd_tag}"),
                         Rect::new(r.x + 24, r.y + 26, r.w - 150, 16),
                         self.fonts.mono_11,
                         theme::TEXT_SECONDARY,
@@ -3602,6 +3718,12 @@ impl DashboardWindow {
                 }
                 self.repaint();
             }
+            Action::CycleGameArchetype(id) => {
+                if let Ok(mut eng) = self.engine.lock() {
+                    eng.cycle_game_archetype(&id);
+                }
+                self.repaint();
+            }
             Action::DeleteGame(id) => {
                 if let Ok(mut eng) = self.engine.lock() {
                     eng.delete_game(&id);
@@ -3904,6 +4026,7 @@ impl DashboardWindow {
                             19 => m.fps_0_1_low = !m.fps_0_1_low,
                             20 => m.frametime_graph = !m.frametime_graph,
                             21 => m.present_mode = !m.present_mode,
+                            22 => m.bottleneck = !m.bottleneck,
                             _ => {}
                         }
                     });
@@ -4156,12 +4279,30 @@ impl DashboardWindow {
                 self.notify_overlay_sync();
                 self.repaint();
             }
+            Action::XhairToggleHideOnCursor => {
+                if let Ok(mut eng) = self.engine.lock() {
+                    eng.update_crosshair(|c| c.hide_on_cursor = !c.hide_on_cursor);
+                }
+                self.notify_overlay_sync();
+                self.repaint();
+            }
             Action::XhairCycleMonitor => {
                 let cnt = crosshair::monitor_count().max(1) as u8;
                 if let Ok(mut eng) = self.engine.lock() {
                     eng.update_crosshair(|c| c.monitor_index = (c.monitor_index + 1) % cnt);
                 }
                 self.notify_overlay_sync();
+                self.repaint();
+            }
+            Action::StartHotkeyCapture(target) => {
+                self.capturing_hotkey = if self.capturing_hotkey == Some(target) {
+                    None
+                } else {
+                    Some(target)
+                };
+                unsafe {
+                    SetFocus(self.hwnd);
+                }
                 self.repaint();
             }
             Action::SessionPickA(idx) => {
@@ -4300,12 +4441,12 @@ impl DashboardWindow {
             }
             Tab::Overlay => {
                 if self.overlay_sub == OverlaySubTab::Hud {
-                    self.scroll_overlay = (self.scroll_overlay + step).clamp(0, 480);
+                    self.scroll_overlay = (self.scroll_overlay + step).clamp(0, 520);
                     self.repaint();
                 }
             }
             Tab::Automation => {
-                self.scroll_automation = (self.scroll_automation + step).clamp(0, 520);
+                self.scroll_automation = (self.scroll_automation + step).clamp(0, 600);
                 self.repaint();
             }
             Tab::Settings => {
@@ -4424,6 +4565,60 @@ unsafe extern "system" fn dash_wnd_proc(
             let x = (lparam & 0xFFFF) as i16 as i32;
             win.handle_mouse_up(x);
             0
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            if let Some(target) = win.capturing_hotkey {
+                let vk = (wparam & 0xFFFF) as u32;
+                if vk == VK_ESCAPE as u32 {
+                    win.capturing_hotkey = None;
+                    win.repaint();
+                    return 0;
+                }
+                // Ignore standalone modifier key presses while user holds Ctrl/Alt/Shift
+                if vk == VK_CONTROL as u32
+                    || vk == VK_MENU as u32
+                    || vk == VK_SHIFT as u32
+                    || vk == 0xA0
+                    || vk == 0xA1
+                    || vk == 0xA2
+                    || vk == 0xA3
+                    || vk == 0xA4
+                    || vk == 0xA5
+                {
+                    return 0;
+                }
+                let mut mods = 0u32;
+                unsafe {
+                    if (GetKeyState(VK_CONTROL as i32) as u16 & 0x8000) != 0 {
+                        mods |= 0x0002;
+                    }
+                    if (GetKeyState(VK_MENU as i32) as u16 & 0x8000) != 0 {
+                        mods |= 0x0001;
+                    }
+                    if (GetKeyState(VK_SHIFT as i32) as u16 & 0x8000) != 0 {
+                        mods |= 0x0004;
+                    }
+                }
+                if let Some(spec) = format_hotkey(mods, vk) {
+                    if let Ok(mut eng) = win.engine.lock() {
+                        match target {
+                            HotkeyCaptureTarget::Overlay => {
+                                eng.update_overlay(|o| o.hotkey = spec.clone());
+                                eng.log("ok", format!("Performance Overlay hotkey → {spec}"));
+                            }
+                            HotkeyCaptureTarget::Crosshair => {
+                                eng.update_crosshair(|c| c.hotkey = spec.clone());
+                                eng.log("ok", format!("Crosshair Overlay hotkey → {spec}"));
+                            }
+                        }
+                    }
+                    win.capturing_hotkey = None;
+                    win.notify_overlay_sync();
+                    win.repaint();
+                }
+                return 0;
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam >> 16) & 0xFFFF) as i16 as i32;

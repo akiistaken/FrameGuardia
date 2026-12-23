@@ -1,5 +1,6 @@
 use crate::config::{
-    AppConfig, CoreMode, CrosshairConfig, GameProfile, OverlayConfig, OverlayVisibility,
+    AppConfig, CoreMode, CrosshairConfig, GameArchetype, GameProfile, OverlayConfig,
+    OverlayVisibility,
 };
 use crate::fps::FpsMonitor;
 use crate::journal::SessionJournal;
@@ -69,7 +70,10 @@ pub struct FrameGuardiaEngine {
     was_game_running: bool,
     etw_admin_warned: bool,
     active_profile_id: Option<String>,
+    active_game_exe: Option<String>,
     last_step_down: Option<Instant>,
+    last_bg_sweep: Instant,
+    last_on_ac_power: bool,
     cool_recovery_ticks: u32,
     pub history: VecDeque<HistoryPoint>,
     pub logs: VecDeque<LogEntry>,
@@ -94,6 +98,7 @@ impl FrameGuardiaEngine {
         let health_audit = audit_windows_gaming_health(power.gaming_plan_guid.is_some());
         let sessions = SessionStore::load();
 
+        let initial_ac = initial_snap.on_ac_power;
         let mut engine = Self {
             config,
             power,
@@ -112,7 +117,10 @@ impl FrameGuardiaEngine {
             was_game_running: false,
             etw_admin_warned: false,
             active_profile_id: None,
+            active_game_exe: None,
             last_step_down: None,
+            last_bg_sweep: Instant::now() - std::time::Duration::from_secs(10),
+            last_on_ac_power: initial_ac,
             cool_recovery_ticks: 0,
             history: VecDeque::with_capacity(64),
             logs: VecDeque::with_capacity(84),
@@ -125,7 +133,7 @@ impl FrameGuardiaEngine {
         engine.log(
             "info",
             format!(
-                "FrameGuardia v1.0.0 ready ({} mode · {}) · {} profiles",
+                "FrameGuardia v1.1.0 ready ({} mode · {}) · {} profiles",
                 if engine.monitor.hw.is_elevated { "Admin" } else { "Standard" },
                 engine.booster.topology_label(),
                 engine.config.games.len()
@@ -153,6 +161,7 @@ impl FrameGuardiaEngine {
         if let Some(g) = engine.last_snapshot.active_game.clone() {
             engine.was_game_running = true;
             engine.active_profile_id = initial_prof_id.clone();
+            engine.active_game_exe = Some(g.exe.clone());
             let prof = initial_prof_id
                 .as_deref()
                 .and_then(|id| engine.config.games.iter().find(|p| p.id == id));
@@ -161,7 +170,14 @@ impl FrameGuardiaEngine {
                 "ok",
                 format!("{} already running (PID {}) — auto-engaging full optimization suite", g.name, g.pid),
             );
+            engine.active_session = Some(ActiveSessionTracker::start(
+                g.name.clone(),
+                g.exe.clone(),
+                local_hm(),
+                target,
+            ));
             engine.activate_gaming_mode(target, Some(g.pid), Some(g.exe.as_str()), true);
+            engine.sync_overlay_collectors();
         }
         engine
     }
@@ -176,6 +192,72 @@ impl FrameGuardiaEngine {
 
     pub fn refresh_health_audit(&mut self) {
         self.health_audit = audit_windows_gaming_health(self.power.gaming_plan_guid.is_some());
+    }
+
+    /// Reacts to AC ↔ Battery transitions (called from both `WM_POWERBROADCAST` and `tick()`).
+    pub fn handle_power_source_change(&mut self, on_ac: bool) -> Option<ToastPayload> {
+        if on_ac == self.last_on_ac_power {
+            return None;
+        }
+        self.last_on_ac_power = on_ac;
+        if !self.gaming_mode_active {
+            self.log(
+                "info",
+                if on_ac {
+                    "Power source → AC Adapter"
+                } else {
+                    "Power source → Battery"
+                },
+            );
+            return None;
+        }
+
+        if !on_ac {
+            let bat_cap = self.config.step_down_floor_mhz.clamp(2200, 3200);
+            self.current_effective_cap_mhz = bat_cap;
+            self.power.apply_live_cap(bat_cap);
+            self.log(
+                "warn",
+                format!("Unplugged → Battery Power: stepped CPU ceiling to {bat_cap} MHz for thermal & battery safety"),
+            );
+            if self.config.show_optimization_toast {
+                return Some(ToastPayload {
+                    title: "Battery Power Guard".into(),
+                    subtitle: format!("Unplugged · Cooling cap {bat_cap} MHz engaged"),
+                    accent_emerald: false,
+                });
+            }
+        } else {
+            let prof = self
+                .active_profile_id
+                .as_deref()
+                .and_then(|id| self.config.games.iter().find(|g| g.id == id));
+            let desired = self.config.effective_cpu_mhz(prof);
+            self.current_effective_cap_mhz = desired;
+            self.power.apply_live_cap(desired);
+            self.log(
+                "ok",
+                format!(
+                    "AC Power connected — restored full Gaming ceiling ({})",
+                    format_mhz(desired)
+                ),
+            );
+            if self.config.show_optimization_toast {
+                return Some(ToastPayload {
+                    title: "AC Power Restored".into(),
+                    subtitle: format!("Full Gaming Mode · Cap {}", format_mhz(desired)),
+                    accent_emerald: true,
+                });
+            }
+        }
+        None
+    }
+
+    pub fn handle_power_broadcast(&mut self) -> Option<ToastPayload> {
+        let (on_ac, pct) = crate::system::get_ac_battery_status();
+        self.last_snapshot.on_ac_power = on_ac;
+        self.last_snapshot.battery_pct = pct;
+        self.handle_power_source_change(on_ac)
     }
 
     pub fn toggle_health_item(&mut self, id: &str) {
@@ -390,10 +472,26 @@ impl FrameGuardiaEngine {
 
         let mut toast: Option<ToastPayload> = None;
 
+        // 0. AC ↔ Battery Power Guard transition check
+        if snap.on_ac_power != self.last_on_ac_power {
+            if let Some(pt) = self.handle_power_source_change(snap.on_ac_power) {
+                toast = Some(pt);
+            }
+        }
+
         // 1. Game launch / exit transitions
         if game_running && !self.was_game_running {
             self.was_game_running = true;
             self.active_profile_id = matched_profile_id.clone();
+            self.active_game_exe = active_exe.clone();
+            self.last_bg_sweep = Instant::now();
+            // Reset any prior desktop manual hide/show override so GamingOnly visibility works reliably
+            if self.config.overlay.visibility == OverlayVisibility::GamingOnly {
+                self.overlay_manual_toggle = None;
+            }
+            if self.config.crosshair.visibility == OverlayVisibility::GamingOnly {
+                self.crosshair_manual_toggle = None;
+            }
             let prof = matched_profile_id
                 .as_deref()
                 .and_then(|id| self.config.games.iter().find(|g| g.id == id));
@@ -449,6 +547,13 @@ impl FrameGuardiaEngine {
         } else if !game_running && self.was_game_running {
             self.was_game_running = false;
             self.active_profile_id = None;
+            self.active_game_exe = None;
+            if self.config.overlay.visibility == OverlayVisibility::GamingOnly {
+                self.overlay_manual_toggle = None;
+            }
+            if self.config.crosshair.visibility == OverlayVisibility::GamingOnly {
+                self.crosshair_manual_toggle = None;
+            }
             if let Some(tracker) = self.active_session.take() {
                 if let Some(rec) = tracker.finish_auto() {
                     let msg = if rec.avg_fps > 0.5 {
@@ -481,34 +586,69 @@ impl FrameGuardiaEngine {
                 self.booster.restore();
             }
         } else if game_running && self.gaming_mode_active {
+            // If the active executable switched (e.g., stub -> main game renderer), update profile & session cleanly
+            let exe_changed = match (&self.active_game_exe, &active_exe) {
+                (Some(prev), Some(cur)) => !prev.eq_ignore_ascii_case(cur),
+                (None, Some(_)) => true,
+                _ => false,
+            };
+            if exe_changed {
+                self.active_profile_id = matched_profile_id.clone();
+                self.active_game_exe = active_exe.clone();
+                let gname = active_name.as_deref().unwrap_or("Game");
+                let prof = self
+                    .active_profile_id
+                    .as_deref()
+                    .and_then(|id| self.config.games.iter().find(|g| g.id == id));
+                let target = self.config.effective_cpu_mhz(prof);
+                if target != self.current_effective_cap_mhz {
+                    self.current_effective_cap_mhz = target;
+                    self.power.apply_live_cap(target);
+                }
+                self.active_session = Some(ActiveSessionTracker::start(
+                    gname.to_string(),
+                    active_exe.clone().unwrap_or_default(),
+                    local_hm(),
+                    target,
+                ));
+                self.log(
+                    "ok",
+                    format!("Active game switched → {gname} (PID {})", active_pid.unwrap_or(0)),
+                );
+            }
+
             // Continuously enforce HIGH priority & handle launcher->game PID transitions
             if let Some(pid) = active_pid {
                 self.boost_active_game(pid, active_exe.as_deref());
             }
-            // Keep newly launched hogs tamed & run Dynamic Spike Guard
-            if self.config.auto_tame_background {
-                let extra = self.tamer.tame_background_hogs(
-                    &self.config.background_hogs,
-                    active_pid,
-                    active_exe.as_deref(),
-                    self.config.eco_qos_background,
-                );
-                if extra > 0 {
-                    self.log("info", format!("Tamed {extra} newly opened hog(s) + EcoQoS"));
-                }
-            }
-            if self.config.spike_guard_enabled {
-                let spikes = self.tamer.spike_guard_sweep(
-                    active_pid,
-                    active_exe.as_deref(),
-                    self.config.spike_guard_cpu_threshold,
-                    self.config.eco_qos_background,
-                );
-                if !spikes.is_empty() {
-                    self.log(
-                        "info",
-                        format!("Spike Guard restrained CPU spike: {}", spikes.join(", ")),
+
+            // Throttle background process sweeps to once every 6s (cuts 200+ OpenProcess/sec by ~83% on 4-core CPUs)
+            if self.last_bg_sweep.elapsed().as_secs() >= 6 {
+                self.last_bg_sweep = Instant::now();
+                if self.config.auto_tame_background {
+                    let extra = self.tamer.tame_background_hogs(
+                        &self.config.background_hogs,
+                        active_pid,
+                        active_exe.as_deref(),
+                        self.config.eco_qos_background,
                     );
+                    if extra > 0 {
+                        self.log("info", format!("Tamed {extra} newly opened hog(s) + EcoQoS"));
+                    }
+                }
+                if self.config.spike_guard_enabled {
+                    let spikes = self.tamer.spike_guard_sweep(
+                        active_pid,
+                        active_exe.as_deref(),
+                        self.config.spike_guard_cpu_threshold,
+                        self.config.eco_qos_background,
+                    );
+                    if !spikes.is_empty() {
+                        self.log(
+                            "info",
+                            format!("Spike Guard restrained CPU spike: {}", spikes.join(", ")),
+                        );
+                    }
                 }
             }
         }
@@ -966,6 +1106,7 @@ impl FrameGuardiaEngine {
                     target_cpu_mhz,
                     gpu_hot_threshold_c: None,
                     core_mode: CoreMode::Auto,
+                    archetype: GameArchetype::Auto,
                     enabled: true,
                     builtin: false,
                 },
@@ -1066,6 +1207,20 @@ impl FrameGuardiaEngine {
         if let Some(g) = self.config.games.iter_mut().find(|g| g.id == id) {
             g.core_mode = g.core_mode.next();
             let msg = format!("{} CPU Core Mode → {}", g.name, g.core_mode.label());
+            let _ = self.config.save();
+            self.log("info", msg);
+        }
+    }
+
+    pub fn cycle_game_archetype(&mut self, id: &str) {
+        if let Some(g) = self.config.games.iter_mut().find(|g| g.id == id) {
+            g.archetype = g.archetype.next();
+            let hint = match g.archetype {
+                GameArchetype::CpuBound => "CPU-Bound (Uncapped turbo)",
+                GameArchetype::GpuBound => "GPU-Bound (Global thermal cap)",
+                GameArchetype::Auto => "Auto",
+            };
+            let msg = format!("{} Archetype → {hint}", g.name);
             let _ = self.config.save();
             self.log("info", msg);
         }

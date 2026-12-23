@@ -147,11 +147,42 @@ pub fn monitor_count() -> usize {
     enumerate_monitors().len().max(1)
 }
 
+/// Returns `true` when the standard Windows mouse cursor is currently visible on screen
+/// (e.g., buy menus, inventory, scoreboard, desktop). Zero injection, ~1 µs Win32 `GetCursorInfo`.
+pub fn is_system_cursor_visible() -> bool {
+    #[repr(C)]
+    struct CursorInfo {
+        cb_size: u32,
+        flags: u32,
+        h_cursor: *mut c_void,
+        pt_screen_pos: POINT,
+    }
+    type FnGetCursorInfo = unsafe extern "system" fn(*mut CursorInfo) -> i32;
+    const CURSOR_SHOWING: u32 = 0x0000_0001;
+
+    if let Ok(u32_lib) = unsafe { Library::new("user32.dll") } {
+        if let Ok(f) = unsafe { u32_lib.get::<FnGetCursorInfo>(b"GetCursorInfo\0") } {
+            let mut ci = CursorInfo {
+                cb_size: std::mem::size_of::<CursorInfo>() as u32,
+                flags: 0,
+                h_cursor: std::ptr::null_mut(),
+                pt_screen_pos: POINT { x: 0, y: 0 },
+            };
+            if unsafe { f(&mut ci) } != 0 {
+                return (ci.flags & CURSOR_SHOWING) != 0;
+            }
+        }
+    }
+    false
+}
+
 pub struct CrosshairOverlay {
     hwnd: HWND,
     last_sig: String,
     cached_png: Option<DecodedPng>,
     ads_hidden: bool,
+    cursor_hidden: bool,
+    actually_hidden: bool,
 }
 
 impl CrosshairOverlay {
@@ -161,6 +192,8 @@ impl CrosshairOverlay {
             last_sig: String::new(),
             cached_png: None,
             ads_hidden: false,
+            cursor_hidden: false,
+            actually_hidden: false,
         }
     }
 
@@ -168,16 +201,38 @@ impl CrosshairOverlay {
         !self.hwnd.is_null()
     }
 
-    /// Zero-CPU instant hide/show triggered by Win32 Raw Input RMB down/up when `hide_on_ads` is on.
-    pub fn set_ads_hidden(&mut self, hidden: bool) {
-        if self.ads_hidden == hidden {
+    fn sync_window_visibility(&mut self) {
+        let should_hide = self.ads_hidden || self.cursor_hidden;
+        if self.actually_hidden == should_hide {
             return;
         }
-        self.ads_hidden = hidden;
+        self.actually_hidden = should_hide;
         if !self.hwnd.is_null() {
             unsafe {
-                ShowWindow(self.hwnd, if hidden { SW_HIDE } else { SW_SHOWNOACTIVATE });
+                ShowWindow(
+                    self.hwnd,
+                    if should_hide { SW_HIDE } else { SW_SHOWNOACTIVATE },
+                );
             }
+        }
+    }
+
+    /// Zero-CPU instant hide/show triggered by Win32 Raw Input RMB down/up when `hide_on_ads` is on.
+    pub fn set_ads_hidden(&mut self, hidden: bool) {
+        self.ads_hidden = hidden;
+        self.sync_window_visibility();
+    }
+
+    /// Lightweight cursor visibility poll (called on 150ms timer ONLY when `hide_on_cursor` is active).
+    pub fn poll_cursor_visibility(&mut self, hide_on_cursor: bool) {
+        let next = if hide_on_cursor && !self.hwnd.is_null() {
+            is_system_cursor_visible()
+        } else {
+            false
+        };
+        if self.cursor_hidden != next {
+            self.cursor_hidden = next;
+            self.sync_window_visibility();
         }
     }
 
@@ -189,6 +244,8 @@ impl CrosshairOverlay {
             self.hwnd = std::ptr::null_mut();
         }
         self.ads_hidden = false;
+        self.cursor_hidden = false;
+        self.actually_hidden = false;
         self.last_sig.clear();
         self.cached_png = None;
     }
@@ -200,8 +257,12 @@ impl CrosshairOverlay {
         }
 
         if !cfg.hide_on_ads && self.ads_hidden {
-            self.set_ads_hidden(false);
+            self.ads_hidden = false;
         }
+        if !cfg.hide_on_cursor && self.cursor_hidden {
+            self.cursor_hidden = false;
+        }
+        self.sync_window_visibility();
 
         let mons = enumerate_monitors();
         let mon = mons
@@ -234,7 +295,21 @@ impl CrosshairOverlay {
         );
 
         // Zero-CPU fast path: static crosshair only renders when config or monitor geometry changes!
+        // Re-assert topmost Z-order so borderless/fullscreen games cannot bury it.
         if !self.hwnd.is_null() && self.last_sig == sig {
+            if !self.actually_hidden {
+                unsafe {
+                    SetWindowPos(
+                        self.hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
             return;
         }
 
@@ -266,7 +341,7 @@ impl CrosshairOverlay {
                     return;
                 }
                 self.hwnd = hwnd;
-                if !self.ads_hidden {
+                if !self.actually_hidden {
                     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 }
             }

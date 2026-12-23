@@ -1,7 +1,8 @@
 use crate::config::AppConfig;
 use crate::fps::{PresentMode, SPARKLINE_LEN};
 use crate::system::{
-    enumerate_processes, get_process_path, get_process_ram_mb, get_ram_gb, is_library_game_path,
+    enumerate_processes, get_ac_battery_status, get_process_path, get_process_ram_mb, get_ram_gb,
+    is_library_game_path,
 };
 use libloading::{Library, Symbol};
 use serde::Serialize;
@@ -41,6 +42,81 @@ pub struct ActiveGameInfo {
     pub auto_discovered: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BottleneckState {
+    #[default]
+    Unknown,
+    Balanced,
+    CpuBound,
+    GpuBound,
+    ThermalBound,
+}
+
+impl BottleneckState {
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::CpuBound => "CPU-BND",
+            Self::GpuBound => "GPU-BND",
+            Self::ThermalBound => "THERM",
+            Self::Balanced => "BAL",
+            Self::Unknown => "--",
+        }
+    }
+
+    pub fn badge_label(self) -> &'static str {
+        match self {
+            Self::CpuBound => "CPU-BOUND",
+            Self::GpuBound => "GPU-BOUND",
+            Self::ThermalBound => "THERMAL-BOUND",
+            Self::Balanced => "BALANCED",
+            Self::Unknown => "STANDBY",
+        }
+    }
+
+    pub fn coach_hint(self, pm: PresentMode) -> &'static str {
+        if pm == PresentMode::Copy {
+            return "PresentMode=COPY — switch to Borderless/Fullscreen Flip for lower latency";
+        }
+        match self {
+            Self::ThermalBound => "Thermal limit — lower CPU ceiling or cap in-game FPS to cool chassis",
+            Self::GpuBound => "GPU maxed — lower graphics or tighten CPU ceiling for cooler temps",
+            Self::CpuBound => "CPU-limited — set game to Uncapped (CPU-Bound) & close background hogs",
+            Self::Balanced => "Balanced frame pacing — CPU & GPU headroom look healthy",
+            Self::Unknown => "Launch any game for live CPU / GPU / Thermal bottleneck coaching",
+        }
+    }
+}
+
+pub fn classify_bottleneck(
+    game_active: bool,
+    is_throttling: bool,
+    gpu_available: bool,
+    gpu_temp_available: bool,
+    gpu_temp_c: u32,
+    gpu_hot_limit: u32,
+    gpu_util_pct: u32,
+    total_cpu_pct: f64,
+    game_cpu_pct: f64,
+) -> BottleneckState {
+    if !game_active {
+        return BottleneckState::Unknown;
+    }
+    if is_throttling || (gpu_temp_available && gpu_temp_c >= gpu_hot_limit) {
+        return BottleneckState::ThermalBound;
+    }
+    if gpu_available && gpu_util_pct >= 94 {
+        return BottleneckState::GpuBound;
+    }
+    if gpu_available
+        && (5..=82).contains(&gpu_util_pct)
+        && (total_cpu_pct >= 55.0 || game_cpu_pct >= 25.0)
+    {
+        return BottleneckState::CpuBound;
+    }
+    BottleneckState::Balanced
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct TelemetrySnapshot {
     pub timestamp_ms: u64,
@@ -60,6 +136,9 @@ pub struct TelemetrySnapshot {
     pub active_game: Option<ActiveGameInfo>,
     pub is_throttling: bool,
     pub throttle_reason: String,
+    pub bottleneck: BottleneckState,
+    pub on_ac_power: bool,
+    pub battery_pct: Option<u8>,
     pub fps: Option<f32>,
     pub fps_1_low: Option<f32>,
     pub fps_0_1_low: Option<f32>,
@@ -359,6 +438,9 @@ pub struct TelemetryMonitor {
     last_game_sample: Instant,
     game_session_start: Option<Instant>,
     consecutive_throttle_ticks: u32,
+    pending_bottleneck: BottleneckState,
+    pending_bottleneck_ticks: u8,
+    confirmed_bottleneck: BottleneckState,
     logical_cpus: f64,
     pid_cache: HashMap<u32, CachedPid>,
     scan_gen: u64,
@@ -398,6 +480,9 @@ impl TelemetryMonitor {
             last_game_sample: Instant::now(),
             game_session_start: None,
             consecutive_throttle_ticks: 0,
+            pending_bottleneck: BottleneckState::Unknown,
+            pending_bottleneck_ticks: 0,
+            confirmed_bottleneck: BottleneckState::Unknown,
             logical_cpus: cpu_cores.max(1) as f64,
             pid_cache: HashMap::with_capacity(256),
             scan_gen: 0,
@@ -487,6 +572,36 @@ impl TelemetryMonitor {
             String::new()
         };
 
+        let raw_bnd = classify_bottleneck(
+            game_active,
+            is_throttling,
+            gpu_available,
+            gpu_temp_available,
+            gpu_temp_c,
+            gpu_hot_limit,
+            gpu_util_pct,
+            total_cpu_pct,
+            game_cpu,
+        );
+        if !game_active {
+            self.pending_bottleneck = BottleneckState::Unknown;
+            self.pending_bottleneck_ticks = 0;
+            self.confirmed_bottleneck = BottleneckState::Unknown;
+        } else if raw_bnd == self.confirmed_bottleneck {
+            self.pending_bottleneck = raw_bnd;
+            self.pending_bottleneck_ticks = 0;
+        } else if raw_bnd == self.pending_bottleneck {
+            self.pending_bottleneck_ticks = self.pending_bottleneck_ticks.saturating_add(1);
+            if self.pending_bottleneck_ticks >= 3 || self.confirmed_bottleneck == BottleneckState::Unknown {
+                self.confirmed_bottleneck = raw_bnd;
+                self.pending_bottleneck_ticks = 0;
+            }
+        } else {
+            self.pending_bottleneck = raw_bnd;
+            self.pending_bottleneck_ticks = 1;
+        }
+        let (on_ac_power, battery_pct) = get_ac_battery_status();
+
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -511,6 +626,9 @@ impl TelemetryMonitor {
                 active_game,
                 is_throttling,
                 throttle_reason,
+                bottleneck: self.confirmed_bottleneck,
+                on_ac_power,
+                battery_pct,
                 fps: None,
                 fps_1_low: None,
                 fps_0_1_low: None,
@@ -1514,6 +1632,26 @@ unsafe fn pdh_sum_matching_array(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bottleneck_classifier_identifies_cpu_gpu_thermal_and_balanced() {
+        assert_eq!(
+            classify_bottleneck(true, true, true, true, 85, 83, 70, 60.0, 30.0),
+            BottleneckState::ThermalBound
+        );
+        assert_eq!(
+            classify_bottleneck(true, false, true, true, 72, 83, 98, 45.0, 20.0),
+            BottleneckState::GpuBound
+        );
+        assert_eq!(
+            classify_bottleneck(true, false, true, true, 68, 83, 55, 78.0, 42.0),
+            BottleneckState::CpuBound
+        );
+        assert_eq!(
+            classify_bottleneck(true, false, true, true, 65, 83, 88, 50.0, 25.0),
+            BottleneckState::Balanced
+        );
+    }
 
     #[test]
     fn dxgi_and_wddm_gpu_backend_probes_cleanly() {

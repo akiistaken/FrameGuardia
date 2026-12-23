@@ -6,7 +6,7 @@ use crate::canvas::{make_font, Align, Rect, Surface};
 use crate::config::{parse_hex_rgb, OverlayAnchor, OverlayConfig, OverlayLayout};
 use crate::engine::{format_mhz, local_hm};
 use crate::fps::PresentMode;
-use crate::telemetry::TelemetrySnapshot;
+use crate::telemetry::{BottleneckState, TelemetrySnapshot};
 use crate::theme::{self, Color};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Once;
@@ -166,6 +166,19 @@ impl PerformanceOverlay {
             }
         }
         if self.last_render_key == key {
+            // Re-assert topmost Z-order even when text hasn't changed so fullscreen/borderless
+            // games cannot bury the HUD behind the game window.
+            unsafe {
+                SetWindowPos(
+                    self.hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
             return;
         }
         self.last_render_key = key;
@@ -198,7 +211,6 @@ impl PerformanceOverlay {
             );
             if !hwnd.is_null() {
                 self.hwnd = hwnd;
-                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             }
         }
     }
@@ -479,20 +491,20 @@ impl PerformanceOverlay {
                 &blend,
                 ULW_ALPHA,
             );
-            // Keep topmost without ever stealing focus
-            if self.last_w != win_w || self.last_h != win_h {
-                SetWindowPos(
-                    self.hwnd,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-                self.last_w = win_w;
-                self.last_h = win_h;
-            }
+            ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            // Always re-assert topmost without ever stealing focus so borderless/fullscreen
+            // games like VALORANT never push the HUD behind the game surface.
+            SetWindowPos(
+                self.hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+            self.last_w = win_w;
+            self.last_h = win_h;
             DeleteObject(f_val as HGDIOBJ);
             DeleteObject(f_lbl as HGDIOBJ);
         }
@@ -712,6 +724,20 @@ fn collect_metrics(
         out.push(MetricItem {
             label: "",
             value: txt.into(),
+            accent: col,
+        });
+    }
+    if m.bottleneck && snap.bottleneck != BottleneckState::Unknown {
+        let col = match snap.bottleneck {
+            BottleneckState::ThermalBound => theme::RED,
+            BottleneckState::CpuBound => warn,
+            BottleneckState::GpuBound => theme::CYAN,
+            BottleneckState::Balanced => accent,
+            BottleneckState::Unknown => theme::TEXT_MUTED,
+        };
+        out.push(MetricItem {
+            label: "BND",
+            value: snap.bottleneck.short_label().into(),
             accent: col,
         });
     }
