@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <!-- Primary SEO -->
+  <title>FrameGuard — Anti-Cheat-Safe Thermal &amp; CPU Optimizer for PC Gaming</title>
+  <meta name="description" content="Free, open-source Rust &amp; Win32 thermal controller and ETW DXGI FPS overlay for Windows 10/11. Stop CPU boost throttling, tame background hogs, and idle under 1 MB RAM with zero DLL injection." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://akiistaken.github.io/FrameGuard/" />
+  <meta name="theme-color" content="#0B0C0E" />
+
+  <!-- Google Search Console: paste your verification token below after enabling GitHub Pages -->
+  <!-- <meta name="google-site-verification" content="YOUR_VERIFICATION_CODE" /> -->
+
+  <!-- Open Graph / Discord / Reddit -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="FrameGuard" />
+  <meta property="og:title" content="FrameGuard — Anti-Cheat-Safe Rust Thermal &amp; CPU Controller" />
+  <meta property="og:description" content="Stabilize frametimes, eliminate thermal throttling spikes, tame background hogs, and monitor live ETW DXGI FPS — in a native Win32 app idling under 1 MB RAM." />
+  <meta property="og:url" content="https://akiistaken.github.io/FrameGuard/" />
+  <meta property="og:image" content="https://akiistaken.github.io/FrameGuard/assets/og-card.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="FrameGuard — Anti-Cheat-Safe Rust Thermal and CPU Bottleneck Controller for PC Gaming" />
+
+  <!-- Twitter / X -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="FrameGuard — Anti-Cheat-Safe Thermal &amp; CPU Optimizer for PC Gaming" />
+  <meta name="twitter:description" content="Zero DLL injection, under 1 MB idle RAM, dynamic CPU thermal step-down, EcoQoS background taming, and ETW DXGI performance HUD for Windows 10 &amp; 11." />
+  <meta name="twitter:image" content="https://akiistaken.github.io/FrameGuard/assets/og-card.png" />
+
+  <!-- Icons & Manifest -->
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" href="assets/frameguard-logo.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+  <link rel="manifest" href="site.webmanifest" />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@600;700&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="css/styles.css" />
+
+  <!-- Structured Data: SoftwareApplication + FAQPage -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "FrameGuard",
+        "alternateName": "FrameGuard Thermal & CPU Controller",
+        "url": "https://akiistaken.github.io/FrameGuard/",
+        "downloadUrl": "https://github.com/akiistaken/FrameGuard/releases/latest",
+        "softwareVersion": "0.2.0",
+        "operatingSystem": "Windows 10, Windows 11",
+        "applicationCategory": "UtilitiesApplication",
+        "applicationSubCategory": "PC Gaming Performance & Thermal Utility",
+        "description": "Universal, anti-cheat-safe Rust thermal and CPU bottleneck controller for Windows PC gaming. Stabilizes frametimes, applies dynamic CPU MHz thermal ceilings, tames background apps with EcoQoS, and renders a zero-injection ETW DXGI FPS overlay while idling under 1 MB RAM.",
+        "image": "https://akiistaken.github.io/FrameGuard/assets/og-card.png",
+        "screenshot": "https://akiistaken.github.io/FrameGuard/assets/frameguard-banner.png",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "featureList": [
+          "Live Windows Power Plan CPU MHz ceiling and dynamic GPU thermal step-down",
+          "Hybrid P-Core scheduling, core unparking, and Windows 11 EcoQoS background taming",
+          "Anti-cheat-safe ETW DXGI FPS, 1% Low, frametime, and latency overlay",
+          "Zero-CPU external vector and transparent PNG crosshair overlay",
+          "24 built-in game profiles plus universal launcher library detection",
+          "Under 1 MB idle RAM footprint in native Rust and Win32 with full clean restore"
+        ],
+        "author": {
+          "@type": "Person",
+          "name": "akiistaken",
+          "url": "https://github.com/akiistaken"
+        },
+        "codeRepository": "https://github.com/akiistaken/FrameGuard"
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is FrameGuard safe with Vanguard, VAC, Easy Anti-Cheat, and BattlEye?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. FrameGuard never performs DLL injection, never hooks DirectX or Vulkan Present calls, never reads or writes game process memory, and installs no custom kernel drivers. It uses only official Windows APIs: Microsoft-Windows-DXGI ETW telemetry, Win32 Raw Input, external click-through layered windows, standard Windows Power Management GUIDs, and EcoQoS."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How does FrameGuard use less than 1 MB of RAM?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "FrameGuard is compiled in pure Rust directly against native Win32 APIs with zero Electron, zero WebView2 runtime, and no heavy UI framework. When you close the dashboard window, its GDI/DIB graphics buffers are completely torn down so the silent tray engine idles under 1 MB RAM and under 0.1% CPU."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Why cap CPU MHz instead of turning off Turbo Boost completely?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Disabling Turbo Boost drops many gaming CPUs down to 2.2 GHz base clocks, causing severe CPU bottlenecks. FrameGuard applies targeted MHz ceilings (such as 3100 MHz or 2900 MHz) via official Windows Power Plan GUIDs so your CPU stops overheating shared heatpipes and starving the GPU, while keeping 1% Low FPS smooth and consistent."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Will FrameGuard permanently change my Windows power plan or settings?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. FrameGuard is reversible by design. When you exit a game, close FrameGuard, or run the built-in Add/Remove Programs Uninstaller, it restores your original Windows power plan, CPU frequency caps, and background process priorities."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand-link" href="./" aria-label="FrameGuard Home">
+        <img class="brand-mark" src="assets/frameguard-logo.svg" alt="" width="32" height="32" />
+        <span>FrameGuard</span>
+      </a>
+
+      <nav aria-label="Primary">
+        <ul class="nav-links">
+          <li><a href="#features">Features</a></li>
+          <li><a href="anti-cheat-safety/">Anti-Cheat Safety</a></li>
+          <li><a href="supported-games/">Supported Games</a></li>
+          <li><a href="guides/cpu-thermal-throttling/">Thermal Guide</a></li>
+          <li><a href="#download">Download</a></li>
+        </ul>
+      </nav>
+
+      <div class="header-actions">
+        <a class="btn btn-secondary btn-sm" href="https://github.com/akiistaken/FrameGuard" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
+          <span>GitHub</span>
+        </a>
+        <a class="btn btn-primary btn-sm" href="https://github.com/akiistaken/FrameGuard/releases/latest" data-release-download>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Download</span>
+        </a>
+        <button class="mobile-menu-btn" type="button" aria-label="Toggle navigation menu" aria-expanded="false" data-mobile-menu-btn>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <nav class="mobile-nav" aria-label="Mobile Navigation" data-mobile-nav>
+      <ul>
+        <li><a href="./" aria-current="page">Home</a></li>
+        <li><a href="#features">Features</a></li>
+        <li><a href="anti-cheat-safety/">Anti-Cheat Safety</a></li>
+        <li><a href="supported-games/">Supported Games</a></li>
+        <li><a href="guides/cpu-thermal-throttling/">Thermal Throttling Guide</a></li>
+        <li><a href="#download">Download</a></li>
+      </ul>
+      <a class="btn btn-secondary btn-sm" href="https://github.com/akiistaken/FrameGuard" target="_blank" rel="noopener noreferrer">View Source on GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main-content">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <span class="status-chip">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>Windows 10 / 11 · Rust + Win32 · <strong data-release-version>v0.2.0</strong></span>
+          </span>
+
+          <h1>Lock your frametimes. Keep your GPU cool.</h1>
+
+          <p class="lead">
+            FrameGuard is a universal, anti-cheat-safe Rust thermal and CPU bottleneck controller for PC gaming. Cap wasteful CPU boost spikes, tame background hogs with Windows 11 EcoQoS, and monitor live ETW DXGI telemetry in a native Win32 app that idles under <code class="mono">&lt; 1 MB</code> RAM.
+          </p>
+
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="https://github.com/akiistaken/FrameGuard/releases/latest" data-release-download>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Download Setup (<span data-release-version>v0.2.0</span>)</span>
+            </a>
+            <a class="btn btn-secondary" href="anti-cheat-safety/">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+              <span>How Anti-Cheat Safety Works</span>
+            </a>
+          </div>
+
+          <div class="hero-meta">
+            <span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              Zero Electron or WebView2
+            </span>
+            <span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              Zero DLL Injection
+            </span>
+            <span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              100% Reversible Uninstall
+            </span>
+          </div>
+        </div>
+
+        <!-- Authored Interactive Hero Moment: Live HUD & Thermal Ceiling Workbench -->
+        <div class="workbench" data-workbench aria-label="Interactive FrameGuard Telemetry HUD and Thermal Ceiling Preview">
+          <div class="workbench-bar">
+            <div class="workbench-title">
+              <img src="assets/frameguard-logo.svg" alt="" width="18" height="18" />
+              <span>ETW DXGI Overlay &amp; Thermal Guard Preview</span>
+            </div>
+            <div class="workbench-state" data-state-badge data-state="cool">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span data-state-label>ACTIVE COOL · 3100 MHz</span>
+            </div>
+          </div>
+
+          <div class="workbench-stage">
+            <div class="hud-preview" data-hud data-layout="horizontal">
+              <div class="hud-row">
+                <span class="hud-metric">
+                  <span class="hud-k">FPS</span>
+                  <span class="hud-v hud-v--accent" data-val="fps">242</span>
+                </span>
+                <span class="hud-metric">
+                  <span class="hud-k">1% LOW</span>
+                  <span class="hud-v" data-val="low">208</span>
+                </span>
+                <span class="hud-metric hud-extended">
+                  <span class="hud-k">FT</span>
+                  <span class="hud-v" data-val="ft">4.1 ms</span>
+                </span>
+                <span class="hud-metric">
+                  <span class="hud-k">GPU</span>
+                  <span class="hud-v" data-val="gpu">74°C</span>
+                </span>
+                <span class="hud-metric hud-extended">
+                  <span class="hud-k">CPU</span>
+                  <span class="hud-v" data-val="cpu">3.10 GHz</span>
+                </span>
+                <span class="hud-metric hud-extended">
+                  <span class="hud-k">INP</span>
+                  <span class="hud-v" data-val="lat">5.4 ms</span>
+                </span>
+              </div>
+            </div>
+
+            <!-- Simulated Zero-CPU External Vector Crosshair -->
+            <svg class="stage-crosshair" data-crosshair viewBox="0 0 36 36" fill="none" aria-hidden="true">
+              <line x1="18" y1="3" x2="18" y2="12" stroke="#000000" stroke-width="4" />
+              <line x1="18" y1="24" x2="18" y2="33" stroke="#000000" stroke-width="4" />
+              <line x1="3" y1="18" x2="12" y2="18" stroke="#000000" stroke-width="4" />
+              <line x1="24" y1="18" x2="33" y2="18" stroke="#000000" stroke-width="4" />
+              <line x1="18" y1="4" x2="18" y2="12" stroke="#00FF66" stroke-width="2" />
+              <line x1="18" y1="24" x2="18" y2="32" stroke="#00FF66" stroke-width="2" />
+              <line x1="4" y1="18" x2="12" y2="18" stroke="#00FF66" stroke-width="2" />
+              <line x1="24" y1="18" x2="32" y2="18" stroke="#00FF66" stroke-width="2" />
+              <circle cx="18" cy="18" r="2" fill="#00FF66" stroke="#000000" stroke-width="1" />
+            </svg>
+
+            <div class="frametime-strip">
+              <div class="frametime-bars" data-frametime-bars aria-hidden="true"></div>
+              <div class="frametime-caption" data-pacing-note>Locked pacing · 0% thermal throttle</div>
+            </div>
+          </div>
+
+          <div class="workbench-controls">
+            <div class="control-group">
+              <span class="control-label">CPU Thermal Ceiling</span>
+              <div class="segmented" role="group" aria-label="Simulate CPU Thermal Ceiling">
+                <button type="button" data-cap="uncapped" aria-pressed="false">Uncapped (Hot)</button>
+                <button type="button" data-cap="3100" aria-pressed="true">3100 MHz Cap</button>
+                <button type="button" data-cap="2700" aria-pressed="false">2700 MHz Cool</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <span class="control-label">Overlay Layout</span>
+              <div class="segmented" role="group" aria-label="Switch HUD Overlay Layout">
+                <button type="button" data-hud-layout="horizontal" aria-pressed="true">Horizontal</button>
+                <button type="button" data-hud-layout="vertical" aria-pressed="false">Vertical HUD</button>
+                <button type="button" data-hud-layout="compact" aria-pressed="false">Compact Pill</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <div class="swatch-row" role="group" aria-label="Overlay Accent Color">
+                <span class="control-label">Accent</span>
+                <button type="button" class="swatch-btn" style="background:#16c784" data-accent="#16c784" aria-label="Emerald accent" aria-pressed="true"></button>
+                <button type="button" class="swatch-btn" style="background:#38bdf8" data-accent="#38bdf8" aria-label="Cyan accent" aria-pressed="false"></button>
+                <button type="button" class="swatch-btn" style="background:#a855f7" data-accent="#a855f7" aria-label="Violet accent" aria-pressed="false"></button>
+                <button type="button" class="swatch-btn" style="background:#f59e0b" data-accent="#f59e0b" aria-label="Amber accent" aria-pressed="false"></button>
+                <button type="button" class="swatch-btn" style="background:#f43f5e" data-accent="#f43f5e" aria-label="Rose accent" aria-pressed="false"></button>
+              </div>
+
+              <button type="button" class="toggle-chip" data-crosshair-toggle aria-pressed="false">
+                <span>Crosshair</span>
+                <kbd>Alt+Shift+C</kbd>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Proof Strip -->
+    <section class="proof-bar" aria-label="Core Engineering Metrics">
+      <div class="container">
+        <ul class="proof-list">
+          <li class="proof-item">
+            <span class="proof-value proof-value--emerald tabular">&lt; 1 MB</span>
+            <span class="proof-label">Idle RAM in silent tray (0 MB UI when closed)</span>
+          </li>
+          <li class="proof-item">
+            <span class="proof-value tabular">0.000%</span>
+            <span class="proof-label">Steady-state CPU for vector &amp; PNG crosshair</span>
+          </li>
+          <li class="proof-item">
+            <span class="proof-value proof-value--cyan tabular">24 + Auto</span>
+            <span class="proof-label">Built-in game profiles &amp; 8-launcher detection</span>
+          </li>
+          <li class="proof-item">
+            <span class="proof-value tabular">0 Hooks</span>
+            <span class="proof-label">Pure Windows ETW, powrprof GUIDs &amp; EcoQoS</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Features Architecture -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-header">
+          <h2>Engineered in pure Rust to solve real PC gaming bottlenecks</h2>
+          <p>
+            Most desktop optimizers burn hundreds of megabytes in Electron while touching risky registry hacks or injecting overlays into DirectX. FrameGuard targets the exact Windows subsystems that cause frametime stutters and thermal throttling.
+          </p>
+        </div>
+
+        <div class="feature-stack">
+          <!-- Feature 1: Thermal Ceiling & Dynamic Step-Down -->
+          <div class="feature-split">
+            <div class="feature-copy">
+              <h3>Thermal Ceiling &amp; Dynamic GPU Step-Down</h3>
+              <p>
+                On modern gaming laptops and compact desktops, runaway CPU boost spikes dump unnecessary heat into shared cooling pipes — forcing your GPU to thermal throttle mid-match.
+              </p>
+              <ul class="feature-bullets">
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span><strong>Live CPU MHz Ceilings:</strong> Apply per-game or global frequency caps (<code class="mono">2700</code> / <code class="mono">2900</code> / <code class="mono">3100</code> / <code class="mono">3400 MHz</code>) using official Windows Power Plan GUIDs without disabling Turbo Boost.</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span><strong>Automatic Thermal Guard:</strong> Monitors GPU temperatures in real time and steps down CPU clocks if your GPU crosses your hot threshold (default <code class="mono">83 °C</code>), recovering cleanly once temps cool.</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span><strong>Dedicated Power Plan:</strong> Automatically engages <code class="mono">FrameGuard Cool &amp; Steady</code> when a game starts and restores your original plan the moment you close it.</span>
+                </li>
+              </ul>
+              <a class="feature-link" href="guides/cpu-thermal-throttling/">Read the CPU thermal throttling technical guide&nbsp;&rarr;</a>
+            </div>
+
+            <div class="spec-panel" aria-label="Thermal Budget Comparison">
+              <div class="spec-panel-head">
+                <span class="spec-panel-title">THERMAL GUARD · POWER MANAGEMENT</span>
+                <span class="spec-tag spec-tag--emerald">powrprof GUIDs</span>
+              </div>
+              <div class="meter-list">
+                <div>
+                  <div class="meter-row-top">
+                    <span class="meter-name">Uncapped CPU Boost (GPU Starved)</span>
+                    <span class="meter-val">4.65 GHz · GPU 87°C</span>
+                  </div>
+                  <div class="meter-track"><div class="meter-fill meter-fill--amber" style="width:91%"></div></div>
+                </div>
+                <div>
+                  <div class="meter-row-top">
+                    <span class="meter-name">FrameGuard Active Cool (Default)</span>
+                    <span class="meter-val">3.10 GHz · GPU 74°C</span>
+                  </div>
+                  <div class="meter-track"><div class="meter-fill meter-fill--emerald" style="width:66%"></div></div>
+                </div>
+                <div>
+                  <div class="meter-row-top">
+                    <span class="meter-name">Dynamic Step-Down Floor</span>
+                    <span class="meter-val">2.60 GHz · Auto Recover</span>
+                  </div>
+                  <div class="meter-track"><div class="meter-fill meter-fill--cyan" style="width:54%"></div></div>
+                </div>
+              </div>
+
+              <div class="tray-states">
+                <div class="tray-state-box">
+                  <div class="tray-state-head"><span class="status-dot status-dot--cyan"></span>Standby</div>
+                  <p>Watching 8 game libraries at &lt; 1 MB RAM.</p>
+                </div>
+                <div class="tray-state-box">
+                  <div class="tray-state-head"><span class="status-dot"></span>Active Cool</div>
+                  <p>Gaming Mode &amp; MHz ceiling engaged.</p>
+                </div>
+                <div class="tray-state-box">
+                  <div class="tray-state-head"><span class="status-dot status-dot--amber"></span>Thermal Guard</div>
+                  <p>Step-down protecting GPU headroom.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Feature 2: Hybrid P-Core Scheduling & Background Hog Taming -->
+          <div class="feature-split feature-split--reverse">
+            <div class="feature-copy">
+              <h3>Hybrid P-Core Scheduling &amp; EcoQoS Background Taming</h3>
+              <p>
+                Discord, browser tabs, Steam WebHelper, OneDrive, and Search Indexer routinely wake up on your performance cores mid-fight and wreck 1% Low FPS. FrameGuard isolates them automatically while you play.
+              </p>
+              <ul class="feature-bullets">
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span><strong>Windows 11 EcoQoS &amp; Low I/O:</strong> Steers configured background apps to efficiency cores and low I/O priority during active gaming sessions.</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span><strong>Dynamic Spike Guard:</strong> Detects unconfigured background processes spiking CPU above your threshold and temporarily restrains them without killing your apps.</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span><strong>P-Core Preference, Timer Resolution &amp; Hygiene:</strong> Unparks cores (AC &amp; DC), boosts Windows timer resolution, applies optional Windows IFEO high-priority profiles for anti-cheat games, and purges Standby RAM &amp; <code class="mono">%TEMP%</code> on launch.</span>
+                </li>
+              </ul>
+              <a class="feature-link" href="supported-games/">Browse all 24 built-in game profiles&nbsp;&rarr;</a>
+            </div>
+
+            <div class="spec-panel" aria-label="Live Process Scheduling Overview">
+              <div class="spec-panel-head">
+                <span class="spec-panel-title">SCHEDULER · ACTIVE GAMING MODE</span>
+                <span class="spec-tag spec-tag--cyan">EcoQoS + IFEO</span>
+              </div>
+              <div class="proc-list">
+                <div class="proc-row">
+                  <span class="proc-exe">VALORANT-Win64-Shipping.exe</span>
+                  <span class="proc-action proc-action--boost">P-Core · High Priority</span>
+                </div>
+                <div class="proc-row">
+                  <span class="proc-exe">Discord.exe</span>
+                  <span class="proc-action proc-action--tame">EcoQoS · Low I/O</span>
+                </div>
+                <div class="proc-row">
+                  <span class="proc-exe">steamwebhelper.exe</span>
+                  <span class="proc-action proc-action--tame">EcoQoS · Low I/O</span>
+                </div>
+                <div class="proc-row">
+                  <span class="proc-exe">chrome.exe / msedge.exe</span>
+                  <span class="proc-action proc-action--tame">EcoQoS · E-Core Steer</span>
+                </div>
+                <div class="proc-row">
+                  <span class="proc-exe">SearchIndexer.exe</span>
+                  <span class="proc-action proc-action--tame">Spike Guard Restrained</span>
+                </div>
+                <div class="proc-row">
+                  <span class="proc-exe">OneDrive.exe / Spotify.exe</span>
+                  <span class="proc-action proc-action--tame">EcoQoS · Low I/O</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Feature 3: ETW DXGI Performance HUD & Zero-CPU Crosshair -->
+          <div class="feature-split">
+            <div class="feature-copy">
+              <h3>ETW DXGI Telemetry HUD &amp; Zero-CPU External Crosshair</h3>
+              <p>
+                Get accurate FPS, 1% Lows, frametime, render latency, input-to-frame latency, GPU/CPU sensors, and ICMP ping without ever injecting a DLL into your game.
+              </p>
+              <ul class="feature-bullets">
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span><strong>Official Windows ETW Telemetry (<kbd>Alt+Shift+O</kbd>):</strong> Reads <code class="mono">Microsoft-Windows-DXGI</code> events and Win32 Raw Input externally. Switch between Horizontal Bar, Vertical HUD, or Compact Pill, drag anywhere, and tune opacity, corner radius, and accent colors.</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span><strong>0.000% CPU External Crosshair (<kbd>Alt+Shift+C</kbd>):</strong> Crisp GDI+ vector reticles (Cross, Dot, Circle+Dot, T-Shape, Diagonal X) or custom 32-bit transparent PNGs painted once onto a click-through layered window.</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span><strong>Built-In GitHub Auto-Updater:</strong> Quietly checks GitHub Releases on startup and updates in-place with live progress from Settings &rarr; Software Updates.</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="spec-panel" aria-label="Telemetry Sensors and Hotkeys">
+              <div class="spec-panel-head">
+                <span class="spec-panel-title">TELEMETRY &amp; OVERLAY METRICS</span>
+                <span class="spec-tag spec-tag--emerald">Zero Injection</span>
+              </div>
+              <div class="proc-list">
+                <div class="proc-row">
+                  <span class="proc-exe">FPS · 1% Low · Frametime (ms)</span>
+                  <span class="proc-action proc-action--boost">DXGI ETW Provider</span>
+                </div>
+                <div class="proc-row">
+                  <span class="proc-exe">Render &amp; Input-to-Frame Latency</span>
+                  <span class="proc-action proc-action--boost">ETW + Win32 Raw Input</span>
+                </div>
+                <div class="proc-row">
+                  <span class="proc-exe">GPU Temp · Clock · Power · VRAM</span>
+                  <span class="proc-action">NVML + Windows PDH</span>
+                </div>
+                <div class="proc-row">
+                  <span class="proc-exe">CPU MHz · Load · Active Cap · RAM</span>
+                  <span class="proc-action">Native Win32 Counters</span>
+                </div>
+                <div class="proc-row">
+                  <span class="proc-exe">Network Ping (Configurable Host)</span>
+                  <span class="proc-action">Low-Overhead ICMP</span>
+                </div>
+                <div class="proc-row">
+                  <span class="proc-exe">Vector &amp; Transparent PNG Crosshair</span>
+                  <span class="proc-action proc-action--tame">WS_EX_LAYERED GDI+</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Anti-Cheat Safety Matrix -->
+    <section class="section section--bordered" id="anti-cheat">
+      <div class="container">
+        <div class="section-header">
+          <h2>Built from line one to stay 100% anti-cheat safe</h2>
+          <p>
+            Competitive anti-cheats like Riot Vanguard, Valve VAC, Easy Anti-Cheat, BattlEye, and Ricochet inspect game memory and graphics hooks. FrameGuard never touches the game process.
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Technique / Capability</th>
+                <th>Used by FrameGuard?</th>
+                <th>Underlying Windows Mechanism</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>DLL Injection &amp; DirectX / Vulkan API Hooking</td>
+                <td><span class="badge-never">Never</span></td>
+                <td>No DLLs loaded into games, no Present hooks, zero game-process tampering.</td>
+              </tr>
+              <tr>
+                <td>Game Process Memory Read / Write</td>
+                <td><span class="badge-never">Never</span></td>
+                <td>Zero <code class="mono">ReadProcessMemory</code> or <code class="mono">WriteProcessMemory</code> calls.</td>
+              </tr>
+              <tr>
+                <td>Custom or Unsigned Kernel Drivers</td>
+                <td><span class="badge-never">Never</span></td>
+                <td>100% user-mode native Rust executable using documented Win32 APIs.</td>
+              </tr>
+              <tr>
+                <td>FPS, 1% Low &amp; Input Latency Measurement</td>
+                <td><span class="badge-safe">Official API</span></td>
+                <td>Windows <code class="mono">Microsoft-Windows-DXGI</code> ETW session + Win32 Raw Input.</td>
+              </tr>
+              <tr>
+                <td>Performance HUD &amp; Crosshair Overlays</td>
+                <td><span class="badge-safe">External Window</span></td>
+                <td>Topmost click-through <code class="mono">WS_EX_LAYERED | WS_EX_TRANSPARENT</code> Win32 windows.</td>
+              </tr>
+              <tr>
+                <td>CPU MHz Ceiling &amp; P-Core Scheduling</td>
+                <td><span class="badge-safe">Official API</span></td>
+                <td>Standard Windows Power Management (<code class="mono">powrprof</code> GUIDs).</td>
+              </tr>
+              <tr>
+                <td>Priority &amp; Background Hog Taming</td>
+                <td><span class="badge-safe">Official API</span></td>
+                <td>Win32 Process Priority, Windows 11 EcoQoS, and standard Windows IFEO.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p style="margin-top:20px; color:var(--text-secondary);">
+          Want the full breakdown for VALORANT, CS2, Apex Legends, FiveM, and Rainbow Six Siege?
+          <a href="anti-cheat-safety/">Read the complete Anti-Cheat Safety architecture report&nbsp;&rarr;</a>
+        </p>
+      </div>
+    </section>
+
+    <!-- Download & Quick Start -->
+    <section class="section section--bordered" id="download">
+      <div class="container">
+        <div class="section-header">
+          <h2>Download FrameGuard for Windows 10 &amp; 11</h2>
+          <p>
+            Free, open-source, and self-contained. Choose the native Setup Wizard for one-click installation or compile directly from Rust source.
+          </p>
+        </div>
+
+        <div class="install-grid">
+          <div class="install-panel install-panel--primary">
+            <div>
+              <span class="spec-tag spec-tag--emerald">Recommended · Native Win32 Setup</span>
+              <h3 style="margin-top:14px; font-size:1.45rem;">Self-Contained Windows Installer</h3>
+              <p style="margin-top:10px; color:var(--text-secondary);">
+                Downloads <code class="mono">FrameGuard-Setup-0.2.0.exe</code> directly from official GitHub Releases. Includes clean Windows Add/Remove Programs uninstall support.
+              </p>
+              <ol class="install-steps">
+                <li>Installs cleanly to <code class="mono">C:\Program Files\FrameGuard</code>.</li>
+                <li>Creates the <strong>FrameGuard Cool &amp; Steady</strong> Windows power plan.</li>
+                <li>Optionally registers a zero-UAC silent Admin logon task (<code class="mono">FrameGuard_AutoStart</code>).</li>
+                <li>Restores your original power plan and priorities automatically on exit or uninstall.</li>
+              </ol>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:center;">
+              <a class="btn btn-primary" href="https://github.com/akiistaken/FrameGuard/releases/latest" data-release-download>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Download Setup (<span data-release-version>v0.2.0</span>)</span>
+              </a>
+              <a class="btn btn-secondary" href="https://github.com/akiistaken/FrameGuard/releases" target="_blank" rel="noopener noreferrer">All Releases</a>
+            </div>
+          </div>
+
+          <div class="install-panel">
+            <div>
+              <span class="spec-tag">Open Source · Rust Edition 2024</span>
+              <h3 style="margin-top:14px; font-size:1.3rem;">Build from Source</h3>
+              <p style="margin-top:10px; color:var(--text-secondary); font-size:0.93rem;">
+                Inspect every line of Win32 code yourself. Requires Windows 10/11 (x64), Rust Edition 2024, and <code class="mono">windres</code> (MinGW-w64) on <code class="mono">PATH</code>.
+              </p>
+
+              <div class="code-block">
+                <button class="copy-btn" type="button" data-copy-target="cmd-build">Copy</button>
+                <pre><code id="cmd-build">git clone https://github.com/akiistaken/FrameGuard.git
+cd FrameGuard
+cargo build --release --bin frameguard
+.\scripts\build-installer.ps1</code></pre>
+              </div>
+
+              <p style="margin-top:16px; font-size:0.86rem; color:var(--text-muted);">
+                Human-readable JSON config stored at <code class="mono">%LOCALAPPDATA%\FrameGuard\config.json</code>.
+              </p>
+            </div>
+            <div>
+              <a class="btn btn-secondary" href="https://github.com/akiistaken/FrameGuard" target="_blank" rel="noopener noreferrer">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
+                <span>Browse Source Repository</span>
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <div class="shortcut-grid" aria-label="Global Keyboard Shortcuts">
+          <div class="shortcut-item">
+            <div>
+              <strong style="display:block; color:var(--text-primary); font-size:0.95rem;">Toggle Performance Overlay</strong>
+              <span style="font-size:0.85rem; color:var(--text-secondary);">Show or hide the ETW DXGI HUD live in-game</span>
+            </div>
+            <kbd>Alt + Shift + O</kbd>
+          </div>
+          <div class="shortcut-item">
+            <div>
+              <strong style="display:block; color:var(--text-primary); font-size:0.95rem;">Toggle External Crosshair</strong>
+              <span style="font-size:0.85rem; color:var(--text-secondary);">Instant click-through vector or PNG reticle</span>
+            </div>
+            <kbd>Alt + Shift + C</kbd>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ Section -->
+    <section class="section section--bordered" id="faq">
+      <div class="container">
+        <div class="section-header">
+          <h2>Frequently asked questions</h2>
+          <p>Straight answers on anti-cheat safety, memory usage, laptop thermals, and clean restoration.</p>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>
+              <span>Is FrameGuard safe with Vanguard, VAC, Easy Anti-Cheat, and BattlEye?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </summary>
+            <div class="faq-body">
+              Yes. FrameGuard never performs DLL injection, never hooks DirectX or Vulkan Present calls, never reads or writes game process memory, and installs no custom kernel drivers. It relies solely on official Windows APIs: <code class="mono">Microsoft-Windows-DXGI</code> ETW telemetry, Win32 Raw Input, external click-through layered windows, Windows Power Management GUIDs, and EcoQoS.
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>How does FrameGuard stay under 1 MB of RAM in the background?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </summary>
+            <div class="faq-body">
+              FrameGuard is written in pure Rust directly against native Win32 APIs — no Electron, no embedded Chromium/WebView2 runtime, and no heavy GUI toolkit. Closing the dashboard completely destroys its transient GDI/DIB buffers (<code class="mono">0 MB</code> UI RAM while gaming), leaving only the native tray engine running at under <code class="mono">1 MB</code> RAM and under <code class="mono">0.1%</code> CPU.
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>Why cap CPU MHz instead of turning off Turbo Boost completely?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </summary>
+            <div class="faq-body">
+              Disabling Turbo Boost forces many gaming CPUs down to 2.0–2.4 GHz base clocks, tanking FPS in CPU-heavy esports titles. Setting a tailored frequency ceiling (such as <code class="mono">3100 MHz</code> or <code class="mono">2900 MHz</code>) keeps single-thread performance snappy while eliminating the extreme 4.5–5.0 GHz voltage spikes that saturate laptop heatpipes and cause GPU thermal throttling.
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>Will FrameGuard permanently alter my Windows settings or power plan?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </summary>
+            <div class="faq-body">
+              No. FrameGuard is reversible by design. Exiting a game automatically restores your previous Windows power plan and background process priorities, and running <em>Exit &amp; Restore</em> or the Windows Add/Remove Programs Uninstaller cleanly removes FrameGuard's power plan and scheduled logon task.
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand-link" href="./">
+            <img class="brand-mark" src="assets/frameguard-logo.svg" alt="" width="30" height="30" />
+            <span>FrameGuard</span>
+          </a>
+          <p>
+            Universal, anti-cheat-safe Rust thermal &amp; CPU bottleneck controller and ETW DXGI performance HUD for Windows 10 &amp; 11 PC gaming.
+          </p>
+        </div>
+
+        <div class="footer-col">
+          <h3>Product</h3>
+          <ul>
+            <li><a href="./#features">Features</a></li>
+            <li><a href="./#download">Download Installer</a></li>
+            <li><a href="supported-games/">Supported Games</a></li>
+            <li><a href="https://github.com/akiistaken/FrameGuard/releases" target="_blank" rel="noopener noreferrer">Release Notes</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Architecture &amp; Guides</h3>
+          <ul>
+            <li><a href="anti-cheat-safety/">Anti-Cheat Safety</a></li>
+            <li><a href="guides/cpu-thermal-throttling/">Fix CPU Thermal Throttling</a></li>
+            <li><a href="./#faq">FAQ</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Open Source</h3>
+          <ul>
+            <li><a href="https://github.com/akiistaken/FrameGuard" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/akiistaken/FrameGuard/issues" target="_blank" rel="noopener noreferrer">Report an Issue</a></li>
+            <li><a href="https://github.com/akiistaken/FrameGuard/blob/main/README.md" target="_blank" rel="noopener noreferrer">Documentation (README)</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>Built with Rust &amp; native Win32 by <a href="https://github.com/akiistaken" target="_blank" rel="noopener noreferrer">akiistaken</a>.</span>
+        <span class="mono">Windows 10 / 11 (x64) · Zero Injection</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/main.js" defer></script>
+</body>
+</html>
