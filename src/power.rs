@@ -4,7 +4,22 @@ use std::os::windows::process::CommandExt;
 use std::process::Command;
 use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::LocalFree;
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, ProcessPowerThrottling, SetProcessInformation, CREATE_NO_WINDOW,
+    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_STATE,
+};
+
+/// Standard Windows Balanced power scheme GUID (fallback if previous plan was lost across reboot).
+const SCHEME_BALANCED: GUID = GUID {
+    data1: 0x381b4222,
+    data2: 0xf694,
+    data3: 0x41f0,
+    data4: [0x96, 0x85, 0xff, 0x5b, 0xb2, 0x60, 0xdf, 0x2e],
+};
+
+/// Windows 11 22H2+ ProcessPowerThrottling flag controlling whether a minimized/background
+/// process's timer resolution requests are ignored by the OS scheduler.
+const PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION: u32 = 0x4;
 
 const SUB_PROCESSOR: GUID = GUID {
     data1: 0x54533251,
@@ -20,7 +35,7 @@ const SETTING_MAX_FREQ: GUID = GUID {
     data4: [0x8c, 0x89, 0xc9, 0x61, 0x1c, 0x25, 0xe1, 0x00],
 };
 
-// ParkControl & CoreDirector Windows Processor Power GUIDs
+// Windows Processor Power & Hybrid Core Scheduling GUIDs
 const SETTING_CPMINCORES: GUID = GUID {
     data1: 0x0cc5b647,
     data2: 0xc1df,
@@ -141,16 +156,16 @@ impl PowerManager {
         mgr
     }
 
-    /// ParkControl + CoreDirector OS-level processor tuning:
+    /// OS-level hybrid processor & core-unparking tuning:
     /// Unparks all P/E cores (AC & DC) and directs foreground/short threads to Performant cores.
-    pub fn apply_parkcontrol_and_coredirector(&self, guid: &GUID) {
+    pub fn apply_core_unpark_and_pcore_scheduling(&self, guid: &GUID) {
         let settings: [(&GUID, u32); 7] = [
             (&SETTING_CPMINCORES, 100),   // Unpark 100% P-cores
             (&SETTING_CPMINCORES1, 100),  // Unpark 100% E-cores
             (&SETTING_CPMAXCORES, 100),   // Allow all cores
             (&SETTING_HETEROPOLICY, 4),   // Prefer performant processors
-            (&SETTING_SCHEDPOLICY, 2),    // CoreDirector: performant cores for gaming threads
-            (&SETTING_SHORTVSLONG, 2),    // CoreDirector: performant cores for short bursts
+            (&SETTING_SCHEDPOLICY, 2),    // Performant cores for foreground/gaming threads
+            (&SETTING_SHORTVSLONG, 2),    // Performant cores for short burst threads
             (&SETTING_PERFEPP, 10),       // Low EPP for crisp frame pacing
         ];
         unsafe {
@@ -167,9 +182,12 @@ impl PowerManager {
 
     /// Boosts Windows system timer resolution to 0.5ms (5000 x 100ns) during gameplay,
     /// reducing frame-pacing jitter and input/sleep latency. Cleanly restored on exit.
+    /// Explicitly disables Win11 IGNORE_TIMER_RESOLUTION throttling so tray-minimized
+    /// FrameGuard keeps its 0.5ms timer boost active while you play.
     pub fn set_timer_resolution_boost(&mut self, enable: bool) -> Option<String> {
         let f = self.nt_set_timer_res?;
         if enable && !self.timer_boosted {
+            configure_win11_timer_throttling(false);
             let mut cur = 0u32;
             let status = unsafe { f(5000, 1, &mut cur) };
             if status == 0 {
@@ -235,6 +253,10 @@ impl PowerManager {
                                 .args(["/setacvalueindex", &new_guid_str, sub, set, val])
                                 .creation_flags(CREATE_NO_WINDOW)
                                 .output();
+                            let _ = Command::new("powercfg")
+                                .args(["/setdcvalueindex", &new_guid_str, sub, set, val])
+                                .creation_flags(CREATE_NO_WINDOW)
+                                .output();
                         }
 
                         self.gaming_plan_guid = Some(new_guid);
@@ -275,12 +297,15 @@ impl PowerManager {
     }
 
     pub fn write_max_cpu_mhz(&self, guid: &GUID, mhz: u32) -> bool {
-        let Some(f) = self.write_ac else { return false };
+        let Some(f_ac) = self.write_ac else { return false };
         // 0 = Windows "No limit / Uncapped"
         let val = if mhz == 0 || mhz >= 5000 { 0 } else { mhz.clamp(1600, 4900) };
         unsafe {
-            if f(std::ptr::null_mut(), guid, &SUB_PROCESSOR, &SETTING_MAX_FREQ, val) != 0 {
+            if f_ac(std::ptr::null_mut(), guid, &SUB_PROCESSOR, &SETTING_MAX_FREQ, val) != 0 {
                 return false;
+            }
+            if let Some(f_dc) = self.write_dc {
+                let _ = f_dc(std::ptr::null_mut(), guid, &SUB_PROCESSOR, &SETTING_MAX_FREQ, val);
             }
         }
         // Re-apply active scheme so frequency cap takes effect immediately
@@ -300,7 +325,7 @@ impl PowerManager {
             }
         }
         if pcore_scheduling {
-            self.apply_parkcontrol_and_coredirector(&gaming);
+            self.apply_core_unpark_and_pcore_scheduling(&gaming);
         }
         self.write_max_cpu_mhz(&gaming, target_mhz);
         if self.set_active_scheme(&gaming) {
@@ -363,12 +388,24 @@ impl PowerManager {
     }
 
     pub fn restore_previous(&mut self) -> Option<String> {
-        let prev = self.previous_plan_guid.take()?;
-        if self.set_active_scheme(&prev) {
+        let target = match self.previous_plan_guid.take() {
+            Some(prev) => prev,
+            None => {
+                // Fallback: if Windows booted directly into the FrameGuard gaming plan,
+                // restore the standard Windows Balanced scheme instead of staying stuck.
+                let active = self.get_active_scheme()?;
+                let gaming = self.gaming_plan_guid?;
+                if !guids_equal(&active, &gaming) {
+                    return None;
+                }
+                SCHEME_BALANCED
+            }
+        };
+        if self.set_active_scheme(&target) {
             let name = self
-                .read_friendly_name(&prev)
-                .unwrap_or_else(|| guid_to_string(&prev));
-            self.cached_plan_guid = Some(prev);
+                .read_friendly_name(&target)
+                .unwrap_or_else(|| guid_to_string(&target));
+            self.cached_plan_guid = Some(target);
             self.cached_plan_name = name.clone();
             return Some(format!("Power plan restored → {name}"));
         }
@@ -486,5 +523,43 @@ fn find_plan_matching(names: &[&str]) -> Option<(GUID, String)> {
         }
     }
     None
+}
+
+/// On Windows 11 22H2+, explicitly clears `PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION`
+/// on the current process so FrameGuard's 0.5ms timer resolution boost remains honored even
+/// when minimized to the system tray.
+fn configure_win11_timer_throttling(ignore_timer: bool) -> bool {
+    let state = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        StateMask: if ignore_timer {
+            PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+        } else {
+            0
+        },
+    };
+    unsafe {
+        SetProcessInformation(
+            GetCurrentProcess(),
+            ProcessPowerThrottling,
+            &state as *const _ as *const c_void,
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        ) != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn win11_timer_throttling_and_boost_roundtrip() {
+        assert!(configure_win11_timer_throttling(false));
+        let mut pm = PowerManager::new();
+        let on_msg = pm.set_timer_resolution_boost(true);
+        assert!(on_msg.is_some(), "expected 0.5ms timer resolution boost to succeed");
+        let off_msg = pm.set_timer_resolution_boost(false);
+        assert!(off_msg.is_some(), "expected timer resolution restore to succeed");
+    }
 }
 

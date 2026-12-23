@@ -109,7 +109,7 @@ impl FrameGuardEngine {
         engine.log(
             "info",
             format!(
-                "FrameGuard v0.1.0 (beta) ready ({} mode{}) · {} profiles",
+                "FrameGuard v0.2.0 ready ({} mode{}) · {} profiles",
                 if engine.monitor.hw.is_elevated { "Admin" } else { "Standard" },
                 if engine.booster.is_hybrid_cpu() { " · Hybrid P/E CPU" } else { "" },
                 engine.config.games.len()
@@ -126,7 +126,7 @@ impl FrameGuardEngine {
         );
         engine.log(
             "ok",
-            "ParkControl + Process Lasso + CoreDirector auto-engine armed (100% anti-cheat safe).",
+            "FrameGuard Core & Thermal auto-engine armed (100% anti-cheat safe).",
         );
 
         // If a game is ALREADY running when FrameGuard starts, engage all optimizations immediately!
@@ -327,11 +327,11 @@ impl FrameGuardEngine {
                 self.booster.restore();
             }
         } else if game_running && self.gaming_mode_active {
-            // Continuously enforce Process Lasso HIGH priority & handle launcher->game PID transitions
+            // Continuously enforce HIGH priority & handle launcher->game PID transitions
             if let Some(pid) = active_pid {
                 self.boost_active_game(pid, active_exe.as_deref());
             }
-            // Keep newly launched hogs tamed & run Process Lasso-style Dynamic ProBalance
+            // Keep newly launched hogs tamed & run Dynamic Spike Guard
             if self.config.auto_tame_background {
                 let extra = self.tamer.tame_background_hogs(
                     &self.config.background_hogs,
@@ -353,7 +353,7 @@ impl FrameGuardEngine {
                 if !spikes.is_empty() {
                     self.log(
                         "info",
-                        format!("ProBalance restrained CPU spike: {}", spikes.join(", ")),
+                        format!("Spike Guard restrained CPU spike: {}", spikes.join(", ")),
                     );
                 }
             }
@@ -506,7 +506,7 @@ impl FrameGuardEngine {
         self.gaming_mode_active = true;
         self.current_effective_cap_mhz = target_mhz;
 
-        // 1. ParkControl + CoreDirector Power Plan & Core Unparking
+        // 1. Power Plan, Core Unparking & Hybrid P-Core Scheduling
         if self.config.auto_switch_power_plan {
             if let Some(msg) = self
                 .power
@@ -516,8 +516,8 @@ impl FrameGuardEngine {
             }
         } else if self.config.pcore_scheduling {
             if let Some(cur) = self.power.get_active_scheme() {
-                self.power.apply_parkcontrol_and_coredirector(&cur);
-                self.log("ok", "ParkControl + CoreDirector: unparked cores & prioritized P-cores");
+                self.power.apply_core_unpark_and_pcore_scheduling(&cur);
+                self.log("ok", "Core Engine: unparked cores & prioritized P-cores");
             }
         }
 
@@ -528,7 +528,7 @@ impl FrameGuardEngine {
             }
         }
 
-        // 3. Process Lasso Game High Priority + CoreDirector P-Core Pinning
+        // 3. Game High Priority + Hybrid P-Core Pinning
         if let Some(pid) = active_pid {
             self.boost_active_game(pid, active_exe);
         }
@@ -594,7 +594,7 @@ impl FrameGuardEngine {
                             self.log(
                                 "ok",
                                 format!(
-                                    "Anti-cheat protected handle: auto-registered Windows IFEO High Priority for {exe} + engaged CoreDirector EcoQoS & ProBalance"
+                                    "Anti-cheat protected handle: auto-registered Windows IFEO High Priority for {exe} + engaged EcoQoS & Spike Guard"
                                 ),
                             );
                             return;
@@ -603,7 +603,7 @@ impl FrameGuardEngine {
                 }
                 self.log(
                     "info",
-                    "Kernel anti-cheat protects game handle — using CoreDirector EcoQoS & ProBalance",
+                    "Kernel anti-cheat protects game handle — using EcoQoS & Spike Guard",
                 );
             }
             BoostOutcome::Skipped => {}

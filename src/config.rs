@@ -428,29 +428,32 @@ pub struct AppConfig {
     /// Show animated non-focus-stealing optimization toast when a game starts
     #[serde(default = "default_true")]
     pub show_optimization_toast: bool,
-    /// Elevate active game to HIGH_PRIORITY_CLASS (Process Lasso-style)
+    /// Elevate active game to HIGH_PRIORITY_CLASS during gameplay
     #[serde(default = "default_true")]
     pub auto_boost_game_priority: bool,
-    /// Dynamic ProBalance: restrain any background process spiking CPU during play
+    /// Dynamic Spike Guard: restrain any background process spiking CPU during play
     #[serde(default = "default_true")]
     pub probalance_enabled: bool,
     #[serde(default = "default_probalance_thresh")]
     pub probalance_cpu_threshold: u32,
-    /// Windows 11 EcoQoS + Low I/O Priority for background hogs (CoreDirector-style E-core steering)
+    /// Windows 11 EcoQoS + Low I/O Priority for background hogs (E-core steering)
     #[serde(default = "default_true")]
     pub eco_qos_background: bool,
-    /// Unpark all cores (AC & DC) + Prefer P-Cores for foreground/short threads (ParkControl + CoreDirector)
+    /// Unpark all cores (AC & DC) + Prefer P-Cores for foreground/short threads
     #[serde(default = "default_true")]
     pub pcore_scheduling: bool,
-    /// Pin non-protected games to P-Cores on hybrid CPUs (CoreDirector)
+    /// Pin non-protected games to P-Cores on hybrid CPUs
     #[serde(default = "default_true")]
     pub pcore_pin_game: bool,
     /// Boost Windows Timer Resolution to 0.5ms / 1ms during gaming for tighter frame pacing
     #[serde(default = "default_true")]
     pub timer_resolution_boost: bool,
-    /// Windows IFEO High-Priority registry profile for anti-cheat protected exes (Process Lasso)
+    /// Windows IFEO High-Priority registry profile for anti-cheat protected exes
     #[serde(default = "default_true")]
     pub ifeo_high_priority: bool,
+    /// Automatically check GitHub Releases for new FrameGuard versions on startup
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
     /// Automatically detect ANY game running from Steam/Epic/Riot/Xbox/GOG/Ubisoft/EA/FiveM folders
     pub auto_detect_library_games: bool,
     pub gpu_hot_threshold_c: u32,
@@ -580,6 +583,7 @@ impl Default for AppConfig {
             pcore_pin_game: true,
             timer_resolution_boost: true,
             ifeo_high_priority: true,
+            auto_check_updates: true,
             auto_detect_library_games: true,
             gpu_hot_threshold_c: 83,
             cpu_throttle_mhz_threshold: 2450,

@@ -184,7 +184,7 @@ impl ProcessTamer {
         newly_tamed
     }
 
-    /// Process Lasso-style Dynamic ProBalance: detects ANY non-protected background process
+    /// Dynamic CPU Spike Guard: detects ANY non-protected background process
     /// spiking CPU >= `threshold_pct` during gameplay and restrains it with BelowNormal + EcoQoS + Low I/O.
     pub fn probalance_sweep(
         &mut self,
@@ -224,7 +224,7 @@ impl ProcessTamer {
                             newly_restrained_names.push(format!("{} ({:.0}%)", proc.exe, pct));
                         }
                     } else if pct < (thresh * 0.35) {
-                        // Release ProBalance-only process once spike subsides
+                        // Release spike-restrained process once CPU spike subsides
                         if self.restrained.get(&pid).map(|r| r.probalance_only).unwrap_or(false) {
                             if let Some(info) = self.restrained.remove(&pid) {
                                 restore_pid_state(pid, &info);
@@ -314,7 +314,7 @@ fn restore_pid_state(pid: u32, info: &RestrainedProc) -> bool {
     }
 }
 
-/// CoreDirector-style Windows 11 EcoQoS (Efficiency Mode) — tells Windows Thread Director
+/// Native Windows 11 EcoQoS (Efficiency Mode) — instructs the OS scheduler
 /// to steer background processes onto E-cores and throttle background CPU power.
 fn set_process_eco_qos(handle: HANDLE, enable: bool) -> bool {
     let state = PROCESS_POWER_THROTTLING_STATE {
@@ -336,7 +336,7 @@ fn set_process_eco_qos(handle: HANDLE, enable: bool) -> bool {
     }
 }
 
-/// Process Lasso-style I/O Priority control (1 = Low, 2 = Normal) via ntdll!NtSetInformationProcess.
+/// Native I/O Priority control (1 = Low, 2 = Normal) via ntdll!NtSetInformationProcess.
 fn set_process_io_priority(handle: HANDLE, prio: u32) -> bool {
     const PROCESS_IO_PRIORITY: i32 = 33;
     type FnNtSetInformationProcess =
@@ -378,7 +378,7 @@ fn read_pid_cpu_100ns(pid: u32) -> Option<u64> {
     }
 }
 
-/// Active game priority & P-Core affinity booster (Process Lasso + CoreDirector).
+/// Active game priority & hybrid P-Core affinity booster.
 /// Automatically enforces HIGH_PRIORITY_CLASS against game self-demotion and handles anti-cheat cleanly.
 pub struct GameBooster {
     boosted_pid: Option<u32>,
@@ -411,7 +411,7 @@ impl GameBooster {
         self.pcore_mask.is_some()
     }
 
-    /// Boosts a newly detected game PID, or continuously enforces HIGH priority (Process Lasso style)
+    /// Boosts a newly detected game PID, or continuously enforces HIGH priority
     /// if the game engine resets its own priority back to Normal while running.
     pub fn boost_game(&mut self, pid: u32, high_priority: bool, pin_pcores: bool) -> BoostOutcome {
         if !high_priority && !pin_pcores {
@@ -598,7 +598,7 @@ fn detect_pcore_affinity_mask() -> Option<usize> {
     None
 }
 
-/// Official Windows IFEO High-Priority registry profile (Process Lasso method for anti-cheat protected exes).
+/// Official Windows IFEO High-Priority registry profile for anti-cheat protected executables.
 /// Writes or removes `HKLM\...\Image File Execution Options\<exe>\PerfOptions\CpuPriorityClass = 3`.
 pub fn set_ifeo_high_priority_for_exes(exes: &[String], enable: bool) -> (usize, usize) {
     if !is_elevated() {

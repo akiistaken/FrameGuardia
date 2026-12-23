@@ -38,9 +38,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_SETICON, WNDCLASSW, WS_POPUP, WS_VISIBLE,
 };
 
-const APP_VERSION: &str = "v0.1.0 (beta)";
-const DISPLAY_NAME: &str = "FrameGuard 0.1.0 (beta)";
-const DISPLAY_VERSION: &str = "0.1.0-beta";
+const APP_VERSION: &str = "v0.2.0";
+const DISPLAY_NAME: &str = "FrameGuard 0.2.0";
+const DISPLAY_VERSION: &str = "0.2.0";
 const INSTALL_DIR: &str = r"C:\Program Files\FrameGuard";
 const TASK_NAME: &str = "FrameGuard_AutoStart";
 const UNINSTALL_REG_KEY: &str =
@@ -146,9 +146,9 @@ impl SetupWindow {
         let ptr = Box::into_raw(st);
         let cls = to_wide(SETUP_CLASS);
         let title = to_wide(if uninstall_mode {
-            "Uninstall FrameGuard v0.1.0 (beta)"
+            "Uninstall FrameGuard v0.2.0"
         } else {
-            "FrameGuard v0.1.0 (beta) Setup"
+            "FrameGuard v0.2.0 Setup"
         });
 
         let hwnd = unsafe {
@@ -245,8 +245,8 @@ impl SetupWindow {
             theme::TEXT_PRIMARY,
             Align::Left,
         );
-        // Beta badge
-        let badge = Rect::new(198, 18, 96, 20);
+        // Version badge
+        let badge = Rect::new(198, 18, 66, 20);
         surf.fill_rounded_rect(
             badge,
             10.0,
@@ -339,7 +339,7 @@ impl SetupWindow {
                 let opts: [(&str, &str, bool, BtnAction); 4] = [
                     (
                         "Install 'FrameGuard Cool & Steady' Power Plan",
-                        "Unparks all cores + CoreDirector P-core scheduling (used only during games)",
+                        "Unparks all cores + hybrid P-core scheduling (used only during games)",
                         self.opt_power_plan,
                         BtnAction::TogglePowerPlan,
                     ),
@@ -391,7 +391,7 @@ impl SetupWindow {
 
             Stage::Installing | Stage::Uninstalling => {
                 let heading = if self.stage == Stage::Installing {
-                    "Installing FrameGuard v0.1.0 (beta)..."
+                    "Installing FrameGuard v0.2.0..."
                 } else {
                     "Uninstalling FrameGuard..."
                 };
@@ -441,7 +441,7 @@ impl SetupWindow {
                 surf.draw_line_aa(WIN_W as f32 * 0.5 - 2.0, (body.y + 54) as f32, WIN_W as f32 * 0.5 + 9.0, (body.y + 41) as f32, 2.4, theme::EMERALD_BRIGHT);
 
                 surf.draw_text(
-                    "FrameGuard v0.1.0 (beta) Installed!",
+                    "FrameGuard v0.2.0 Installed!",
                     Rect::new(body.x + 20, body.y + 82, body.w - 40, 24),
                     self.fonts.sans_17_bold,
                     theme::TEXT_PRIMARY,
@@ -471,7 +471,7 @@ impl SetupWindow {
 
             Stage::UninstallReady => {
                 surf.draw_text(
-                    "Uninstall FrameGuard v0.1.0 (beta)?",
+                    "Uninstall FrameGuard v0.2.0?",
                     Rect::new(body.x + 20, body.y + 28, body.w - 40, 26),
                     self.fonts.sans_17_bold,
                     theme::TEXT_PRIMARY,
@@ -693,7 +693,7 @@ fn run_install(opts: InstallOpts, prog: Arc<Mutex<ProgressState>>, hwnd: usize) 
     std::thread::sleep(std::time::Duration::from_millis(350));
 
     // 2. Write program files
-    set_prog(&prog, hwnd, 30, "Installing FrameGuard v0.1.0 (beta) binaries...");
+    set_prog(&prog, hwnd, 30, "Installing FrameGuard v0.2.0 binaries...");
     let dir = PathBuf::from(INSTALL_DIR);
     if let Err(e) = fs::create_dir_all(&dir) {
         fail(&prog, hwnd, format!("Failed to create {INSTALL_DIR}: {e}"));
@@ -873,7 +873,7 @@ fn ensure_power_plan() -> bool {
             "/changename",
             &new_guid,
             "FrameGuard Cool & Steady",
-            "Unparked cores, CoreDirector P-core scheduling, active cooling & tunable MHz ceiling",
+            "Unparked cores, hybrid P-core scheduling, active cooling & tunable MHz ceiling",
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .output();
@@ -883,7 +883,7 @@ fn ensure_power_plan() -> bool {
         ("SUB_PROCESSOR", "0cc5b647-c1df-4637-891a-dec35c318584", "100"), // Unpark E-cores
         ("SUB_PROCESSOR", "ea062031-0e34-4ff1-9b6d-eb1059334028", "100"), // Max cores 100%
         ("SUB_PROCESSOR", "7f2f5cfa-f10c-4823-b5e1-e93ae85f46b5", "4"),   // Prefer performant
-        ("SUB_PROCESSOR", "93b8b6dc-0698-4d1c-9ee4-0644e900c85d", "2"),   // CoreDirector P-core sched
+        ("SUB_PROCESSOR", "93b8b6dc-0698-4d1c-9ee4-0644e900c85d", "2"),   // Prefer P-cores for gaming threads
         ("SUB_PROCESSOR", "bae08b81-2d5e-4688-ad6a-132433566544", "2"),   // Short threads -> P-core
         ("SUB_PROCESSOR", "893dee8e-2bef-41e0-89c6-b55d0929964c", "5"),   // Min state 5%
         ("SUB_PROCESSOR", "bc5038f7-23e0-4960-96da-33abaf5935ec", "100"), // Max state 100%

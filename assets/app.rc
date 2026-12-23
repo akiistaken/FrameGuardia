@@ -2,10 +2,10 @@
 1 24 "app.manifest"
 
 1 VERSIONINFO
-FILEVERSION     0,1,0,0
-PRODUCTVERSION  0,1,0,0
+FILEVERSION     0,2,0,0
+PRODUCTVERSION  0,2,0,0
 FILEFLAGSMASK   0x3fL
-FILEFLAGS       0x2L
+FILEFLAGS       0x0L
 FILEOS          0x40004L
 FILETYPE        0x1L
 FILESUBTYPE     0x0L
@@ -16,11 +16,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "FrameGuard"
             VALUE "FileDescription",  "FrameGuard - Universal Gaming Thermal & CPU Controller"
-            VALUE "FileVersion",      "0.1.0 (beta)"
+            VALUE "FileVersion",      "0.2.0"
             VALUE "InternalName",     "frameguard.exe"
             VALUE "OriginalFilename", "frameguard.exe"
             VALUE "ProductName",      "FrameGuard"
-            VALUE "ProductVersion",   "v0.1.0 (beta)"
+            VALUE "ProductVersion",   "v0.2.0"
         END
     END
     BLOCK "VarFileInfo"

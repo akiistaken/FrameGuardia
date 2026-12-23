@@ -1,9 +1,9 @@
 [package]
 name = "frameguard"
-version = "0.1.0-beta"
+version = "0.2.0"
 edition = "2024"
 default-run = "frameguard"
-description = "FrameGuard v0.1.0 (beta) — Universal anti-cheat-safe Rust thermal & CPU bottleneck controller for PC gaming"
+description = "FrameGuard v0.2.0 — Universal anti-cheat-safe Rust thermal & CPU bottleneck controller for PC gaming"
 
 [features]
 default = []

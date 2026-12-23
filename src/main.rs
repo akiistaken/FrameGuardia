@@ -14,6 +14,7 @@ mod theme;
 mod toast;
 mod tray;
 mod ui;
+mod updater;
 
 use config::OverlayAnchor;
 use crosshair::CrosshairOverlay;
@@ -33,6 +34,7 @@ use ui::{
     DashboardWindow, WM_UI_CLOSED, WM_UI_EXIT_APP, WM_UI_SHOW_TOAST, WM_UI_SYNC_OVERLAY,
     WM_UI_TOGGLE_OVERLAY_DRAG,
 };
+use updater::{UpdateManager, WM_UPDATER_EVENT};
 use windows_sys::Win32::Foundation::{
     GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, WPARAM,
 };
@@ -64,6 +66,7 @@ const HOTKEY_CROSSHAIR_ID: i32 = 0x4648;
 struct AppController {
     host_hwnd: HWND,
     engine: Arc<Mutex<FrameGuardEngine>>,
+    updater: Arc<UpdateManager>,
     latest_tick: Arc<Mutex<Option<TickOutcome>>>,
     pending_toast: Arc<Mutex<Option<ToastPayload>>>,
     tray: Option<NativeTray>,
@@ -83,6 +86,7 @@ impl AppController {
         if let Some(h) = DashboardWindow::open(
             self.host_hwnd,
             Arc::clone(&self.engine),
+            Arc::clone(&self.updater),
             Arc::clone(&self.pending_toast),
             self.overlay.is_drag_unlocked(),
             self.overlay.is_visible(),
@@ -290,6 +294,7 @@ fn main() {
     }
     let latest_tick = Arc::new(Mutex::new(None));
     let pending_toast = Arc::new(Mutex::new(None));
+    let updater = Arc::new(UpdateManager::new());
 
     // 3. Register and create lightweight hidden host controller window
     let class_w: Vec<u16> = HOST_CLASS.encode_utf16().chain(std::iter::once(0)).collect();
@@ -313,6 +318,7 @@ fn main() {
     let ctrl = Box::new(AppController {
         host_hwnd: std::ptr::null_mut(),
         engine: Arc::clone(&engine),
+        updater: Arc::clone(&updater),
         latest_tick: Arc::clone(&latest_tick),
         pending_toast: Arc::clone(&pending_toast),
         tray: None,
@@ -372,6 +378,22 @@ fn main() {
     }
 
     trim_current_working_set();
+
+    // 3b. Quiet startup GitHub update check (runs once after 4s if enabled)
+    if engine
+        .lock()
+        .map(|e| e.config.auto_check_updates)
+        .unwrap_or(true)
+    {
+        let upd = Arc::clone(&updater);
+        let target_hwnd = host_hwnd as usize;
+        let _ = std::thread::Builder::new()
+            .name("fg-update-startup".into())
+            .spawn(move || {
+                std::thread::sleep(Duration::from_secs(4));
+                upd.check_async(target_hwnd as HWND, true);
+            });
+    }
 
     // 4. Lightweight background telemetry daemon thread
     {
@@ -549,6 +571,31 @@ unsafe extern "system" fn host_wnd_proc(
         WM_UI_SHOW_TOAST => {
             if let Some(payload) = app.pending_toast.lock().ok().and_then(|mut g| g.take()) {
                 app.toast.show(&payload);
+            }
+            0
+        }
+        WM_UPDATER_EVENT => {
+            if wparam == 1 {
+                app.shutdown_and_exit();
+            } else {
+                if let Some(toast) = app.updater.take_pending_toast() {
+                    let allow = app
+                        .engine
+                        .lock()
+                        .map(|e| e.config.show_optimization_toast)
+                        .unwrap_or(true);
+                    if allow {
+                        app.toast.show(&toast);
+                    }
+                }
+                if !app.dash_hwnd.is_null() {
+                    DashboardWindow::notify_state_changed(
+                        app.dash_hwnd,
+                        app.overlay.is_drag_unlocked(),
+                        app.overlay.is_visible(),
+                        app.crosshair.is_visible(),
+                    );
+                }
             }
             0
         }

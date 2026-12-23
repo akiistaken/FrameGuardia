@@ -3,13 +3,16 @@
 
 use crate::canvas::{Align, FontSet, Rect, Surface};
 use crate::config::{
-    CrosshairMode, CrosshairShape, OverlayAnchor, OverlayLayout, OverlayVisibility,
+    AppConfig, CrosshairMode, CrosshairShape, OverlayAnchor, OverlayLayout, OverlayVisibility,
 };
 use crate::crosshair::{self, DecodedPng};
 use crate::engine::{format_mhz, FrameGuardEngine, ToastPayload};
 use crate::system::RunningAppInfo;
 use crate::theme::{self, Color, CROSSHAIR_COLOR_PRESETS, OVERLAY_ACCENT_PRESETS};
 use crate::tray::load_app_icon;
+use crate::updater::{
+    self, UpdateManager, UpdatePhase, CURRENT_VERSION, REPO_RELEASES_URL, REPO_SLUG,
+};
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, Once};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -55,6 +58,7 @@ pub enum Tab {
     Games,
     Hogs,
     Overlay,
+    Automation,
     Settings,
 }
 
@@ -94,7 +98,7 @@ enum Action {
     DeleteGame(String),
     AddHogSubmit,
     RemoveHog(String),
-    // Automation & ParkControl / Process Lasso / CoreDirector settings
+    // Automation & Native Core Engine settings
     ToggleAutoPower,
     ToggleAutoBoostPriority,
     ToggleProBalance,
@@ -108,10 +112,16 @@ enum Action {
     ToggleAutoCool,
     ToggleAutoRam,
     ToggleAutoCleanTemp,
+    // App Settings, Thresholds & In-App GitHub Updater
     ToggleShowToast,
     ToggleAutoStart,
+    ToggleAutoCheckUpdates,
     StepGpuHot(i32),
     StepCpuFloor(i32),
+    CheckUpdates,
+    DownloadInstallUpdate,
+    OpenReleaseUrl(String),
+    OpenConfigFolder,
     // Overlay Studio settings
     OverlaySub(OverlaySubTab),
     OverlaySetVis(OverlayVisibility),
@@ -166,6 +176,7 @@ pub struct DashboardWindow {
     pub hwnd: HWND,
     pub host_hwnd: HWND,
     engine: Arc<Mutex<FrameGuardEngine>>,
+    updater: Arc<UpdateManager>,
     fonts: FontSet,
     edit_bg_brush: HBRUSH,
     active_tab: Tab,
@@ -176,6 +187,7 @@ pub struct DashboardWindow {
     scroll_logs: i32,
     scroll_picker: i32,
     scroll_overlay: i32,
+    scroll_automation: i32,
     scroll_settings: i32,
     width: i32,
     height: i32,
@@ -202,6 +214,7 @@ impl DashboardWindow {
     pub fn open(
         host_hwnd: HWND,
         engine: Arc<Mutex<FrameGuardEngine>>,
+        updater: Arc<UpdateManager>,
         pending_toast: Arc<Mutex<Option<ToastPayload>>>,
         overlay_drag_unlocked: bool,
         overlay_preview_active: bool,
@@ -220,6 +233,7 @@ impl DashboardWindow {
             hwnd: std::ptr::null_mut(),
             host_hwnd,
             engine,
+            updater,
             fonts: FontSet::new(96),
             edit_bg_brush: unsafe { CreateSolidBrush(theme::BG_INSET.colorref()) },
             active_tab: Tab::Overview,
@@ -230,6 +244,7 @@ impl DashboardWindow {
             scroll_logs: 0,
             scroll_picker: 0,
             scroll_overlay: 0,
+            scroll_automation: 0,
             scroll_settings: 0,
             width: w,
             height: h,
@@ -253,7 +268,7 @@ impl DashboardWindow {
 
         let ptr = Box::into_raw(state);
         let class_w = to_wide(DASH_CLASS);
-        let title_w = to_wide("FrameGuard v0.1.0 (beta) — Universal Thermal & Bottleneck Controller");
+        let title_w = to_wide("FrameGuard v0.2.0 — Universal Thermal & Bottleneck Controller");
 
         let hwnd = unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
@@ -457,6 +472,7 @@ impl DashboardWindow {
             Tab::Games => self.paint_games(&mut surf, &eng, content, prev_hover_rect),
             Tab::Hogs => self.paint_hogs(&mut surf, &eng, content, prev_hover_rect),
             Tab::Overlay => self.paint_overlay_tab(&mut surf, &eng, content, prev_hover_rect),
+            Tab::Automation => self.paint_automation(&mut surf, &eng, content, prev_hover_rect),
             Tab::Settings => self.paint_settings(&mut surf, &eng, content, prev_hover_rect),
         }
 
@@ -506,7 +522,7 @@ impl DashboardWindow {
             theme::TEXT_PRIMARY,
             Align::Left,
         );
-        // BETA pill
+        // Version pill
         let pill = Rect::new(148, 18, 54, 20);
         surf.fill_rounded_rect(
             pill,
@@ -516,7 +532,7 @@ impl DashboardWindow {
         );
         surf.fill_circle(157.0, 28.0, 3.0, dot_c);
         surf.draw_text(
-            "BETA",
+            "v0.2",
             Rect::new(163, 18, 36, 20),
             self.fonts.sans_11_bold,
             theme::EMERALD_BRIGHT,
@@ -532,15 +548,17 @@ impl DashboardWindow {
             Align::Left,
         );
 
-        // 5 Nav Items
+        // 6 Nav Items
         let nav_items: &[(Tab, &str, Option<usize>)] = &[
             (Tab::Overview, "Overview", None),
             (Tab::Games, "Games", Some(eng.config.games.len())),
             (Tab::Hogs, "Background Hogs", Some(eng.config.background_hogs.len())),
             (Tab::Overlay, "Overlay", None),
-            (Tab::Settings, "Automation", None),
+            (Tab::Automation, "Automation", None),
+            (Tab::Settings, "Settings", None),
         ];
 
+        let has_update = self.updater.has_update();
         let mut y = 78;
         for &(tab, label, badge) in nav_items {
             let r = Rect::new(12, y, sb_w - 24, 36);
@@ -593,6 +611,21 @@ impl DashboardWindow {
                 );
             } else if tab == Tab::Overlay && eng.should_show_overlay() {
                 surf.fill_circle(r.right() as f32 - 14.0, r.y as f32 + 18.0, 3.5, theme::EMERALD_BRIGHT);
+            } else if tab == Tab::Settings && has_update {
+                let upd_pill = Rect::new(r.right() - 42, r.y + 9, 34, 18);
+                surf.fill_rounded_rect(
+                    upd_pill,
+                    9.0,
+                    theme::EMERALD.with_alpha(44),
+                    Some(theme::BORDER_EMERALD),
+                );
+                surf.draw_text(
+                    "NEW",
+                    upd_pill,
+                    self.fonts.sans_11_bold,
+                    theme::EMERALD_BRIGHT,
+                    Align::Center,
+                );
             }
 
             self.push_hit(r, Action::SwitchTab(tab), true);
@@ -749,11 +782,12 @@ impl DashboardWindow {
         self.push_hit(Rect::new(x, 0, w - 80, 54), Action::DragWindow, false);
 
         let (title, tag) = match self.active_tab {
-            Tab::Overview => ("Overview", "v0.1.0 (beta) · RUST"),
-            Tab::Games => ("Game Profiles", "v0.1.0 (beta) · PROFILES"),
-            Tab::Hogs => ("Background CPU Hogs", "v0.1.0 (beta) · PRIORITY GUARD"),
-            Tab::Overlay => ("Performance Overlay", "v0.1.0 (beta) · HUD & CROSSHAIR"),
-            Tab::Settings => ("Thermal Guard & Automation", "v0.1.0 (beta) · ENGINE"),
+            Tab::Overview => ("Overview", "v0.2.0 · RUST"),
+            Tab::Games => ("Game Profiles", "v0.2.0 · PROFILES"),
+            Tab::Hogs => ("Background CPU Hogs", "v0.2.0 · PRIORITY GUARD"),
+            Tab::Overlay => ("Performance Overlay", "v0.2.0 · HUD & CROSSHAIR"),
+            Tab::Automation => ("Automation & Core Engine", "v0.2.0 · ENGINE"),
+            Tab::Settings => ("Settings & Updates", "v0.2.0 · SYSTEM"),
         };
 
         surf.draw_text(
@@ -2297,7 +2331,7 @@ impl DashboardWindow {
         }
     }
 
-    fn paint_settings(
+    fn paint_automation(
         &mut self,
         surf: &mut Surface,
         eng: &FrameGuardEngine,
@@ -2307,7 +2341,7 @@ impl DashboardWindow {
         let cfg = &eng.config;
 
         surf.draw_text(
-            "ParkControl + Process Lasso + CoreDirector optimization — 100% anti-cheat safe & auto-restored on exit (scroll for more).",
+            "Native FrameGuard CPU, core & thermal automation — 100% anti-cheat safe & auto-restored on exit (scroll for more).",
             Rect::new(area.x, area.y + 4, area.w, 18),
             self.fonts.sans_12,
             theme::TEXT_SECONDARY,
@@ -2316,30 +2350,30 @@ impl DashboardWindow {
 
         let scroll_area = Rect::new(area.x, area.y + 28, area.w, area.h - 28);
         let prev_c = surf.push_clip(scroll_area);
-        let mut y = scroll_area.y - self.scroll_settings;
+        let mut y = scroll_area.y - self.scroll_automation;
 
-        // Card 1: ParkControl / Process Lasso / CoreDirector Engine
+        // Card 1: Native Priority & Hybrid Core Engine
         let opt_rows: [(&str, &str, bool, Action); 7] = [
             (
-                "Boost Active Game to High Priority (Process Lasso)",
+                "Boost Active Game to High Priority",
                 "Elevates running game to HIGH_PRIORITY_CLASS and restores cleanly on exit",
                 cfg.auto_boost_game_priority,
                 Action::ToggleAutoBoostPriority,
             ),
             (
-                "Dynamic ProBalance CPU-Spike Restrainer",
+                "Dynamic Spike Guard CPU Restrainer",
                 "Auto-restrains any background process spiking CPU during gameplay, then releases it",
                 cfg.probalance_enabled,
                 Action::ToggleProBalance,
             ),
             (
-                "ParkControl Core Unparking & CoreDirector P-Core Scheduling",
+                "Core Unparking & Hybrid P-Core Scheduling",
                 "Unparks 100% of P/E cores (AC & DC) and directs foreground game threads to P-cores",
                 cfg.pcore_scheduling,
                 Action::TogglePCoreScheduling,
             ),
             (
-                "CoreDirector EcoQoS (E-Cores) & Low I/O for Background Apps",
+                "EcoQoS (E-Cores) & Low I/O for Background Apps",
                 "Steers browsers, Discord & restrained apps onto E-cores with Low I/O during play",
                 cfg.eco_qos_background,
                 Action::ToggleEcoQos,
@@ -2369,7 +2403,7 @@ impl DashboardWindow {
         let c0 = Rect::new(scroll_area.x, y, scroll_area.w, c0_h);
         surf.fill_rounded_rect(c0, theme::RADIUS_CARD, theme::BG_CARD, Some(theme::BORDER));
         surf.draw_text(
-            "GAME PRIORITY & CORE ENGINE (PARKCONTROL · PROCESS LASSO · COREDIRECTOR)",
+            "GAME PRIORITY & HYBRID CORE ENGINE",
             Rect::new(c0.x + 15, c0.y + 11, c0.w - 30, 15),
             self.fonts.sans_11_bold,
             theme::EMERALD_BRIGHT,
@@ -2385,7 +2419,7 @@ impl DashboardWindow {
             surf.draw_text(sub, Rect::new(c0.x + 15, ry + 25, c0.w - 230, 16), self.fonts.sans_11, theme::TEXT_SECONDARY, Align::Left);
 
             if i == 1 {
-                // Inline ProBalance CPU % threshold stepper
+                // Inline Spike Guard CPU % threshold stepper
                 self.paint_stepper_inline(
                     surf,
                     Rect::new(c0.right() - 216, ry + 10, 150, 26),
@@ -2407,8 +2441,8 @@ impl DashboardWindow {
         }
         y = c0.bottom() + 12;
 
-        // Card 2: General Automation (7 rows)
-        let rows: [(&str, &str, bool, Action, Option<(&str, Action)>); 7] = [
+        // Card 2: Gaming Automation & Cleanup (5 rows)
+        let rows: [(&str, &str, bool, Action, Option<(&str, Action)>); 5] = [
             (
                 "Auto-switch to Cool & Steady Power Plan",
                 "Enforces thermal MHz ceiling & active cooling while any game is running",
@@ -2444,26 +2478,12 @@ impl DashboardWindow {
                 Action::ToggleAutoCleanTemp,
                 Some(("Clean Now", Action::CleanTempNow)),
             ),
-            (
-                "Show Animated Optimization Toast on Game Start",
-                "Displays a smooth non-focus-stealing Neo's Noir notification when optimizing",
-                cfg.show_optimization_toast,
-                Action::ToggleShowToast,
-                Some(("Test Toast", Action::TestToast)),
-            ),
-            (
-                "Start with Windows (Silent Tray Mode, Admin)",
-                "Runs pure native Rust daemon in tray (<5 MB RAM, <0.9% CPU)",
-                eng.autostart_enabled,
-                Action::ToggleAutoStart,
-                None,
-            ),
         ];
 
         let c1_h = 34 + rows.len() as i32 * row_h + 6;
         let c1 = Rect::new(scroll_area.x, y, scroll_area.w, c1_h);
         surf.fill_rounded_rect(c1, theme::RADIUS_CARD, theme::BG_CARD, Some(theme::BORDER));
-        surf.draw_text("GENERAL AUTOMATION & CLEANUP", Rect::new(c1.x + 15, c1.y + 11, 240, 15), self.fonts.sans_11_bold, theme::TEXT_MUTED, Align::Left);
+        surf.draw_text("GAMING AUTOMATION & CLEANUP", Rect::new(c1.x + 15, c1.y + 11, 240, 15), self.fonts.sans_11_bold, theme::TEXT_MUTED, Align::Left);
 
         let mut ry = c1.y + 32;
         for (i, (title, sub, val, act, extra)) in rows.into_iter().enumerate() {
@@ -2490,9 +2510,328 @@ impl DashboardWindow {
             }
             ry += row_h;
         }
-        y = c1.bottom() + 12;
 
-        // Card 3: Thermal Thresholds
+        surf.pop_clip(prev_c);
+    }
+
+    fn paint_settings(
+        &mut self,
+        surf: &mut Surface,
+        eng: &FrameGuardEngine,
+        area: Rect,
+        hover: Option<Rect>,
+    ) {
+        let cfg = &eng.config;
+        let upd = self.updater.snapshot();
+
+        surf.draw_text(
+            "Application preferences, thermal safety thresholds, and in-app GitHub Releases updater.",
+            Rect::new(area.x, area.y + 4, area.w, 18),
+            self.fonts.sans_12,
+            theme::TEXT_SECONDARY,
+            Align::Left,
+        );
+
+        let scroll_area = Rect::new(area.x, area.y + 28, area.w, area.h - 28);
+        let prev_c = surf.push_clip(scroll_area);
+        let mut y = scroll_area.y - self.scroll_settings;
+        let row_h = 48;
+
+        // Card 1: Software Updates (GitHub)
+        let is_avail = matches!(upd.phase, UpdatePhase::Available(_));
+        let is_dl = matches!(upd.phase, UpdatePhase::Downloading { .. });
+        let cu_h = if is_avail || is_dl { 176 } else { 154 };
+        let cu = Rect::new(scroll_area.x, y, scroll_area.w, cu_h);
+        let cu_border = if is_avail || is_dl {
+            theme::BORDER_EMERALD
+        } else {
+            theme::BORDER
+        };
+        surf.fill_rounded_rect(cu, theme::RADIUS_CARD, theme::BG_CARD, Some(cu_border));
+        surf.draw_text(
+            "SOFTWARE UPDATES (GITHUB)",
+            Rect::new(cu.x + 15, cu.y + 11, 240, 15),
+            self.fonts.sans_11_bold,
+            theme::EMERALD_BRIGHT,
+            Align::Left,
+        );
+
+        let (pill_txt, pill_col, headline, subline, release_url) = match &upd.phase {
+            UpdatePhase::Idle => (
+                "READY",
+                theme::CYAN,
+                format!("Installed: FrameGuard v{CURRENT_VERSION}"),
+                format!("Checks github.com/{REPO_SLUG} for newer releases"),
+                REPO_RELEASES_URL.to_string(),
+            ),
+            UpdatePhase::Checking => (
+                "CHECKING",
+                theme::CYAN,
+                "Checking GitHub Releases...".to_string(),
+                format!("Contacting github.com/{REPO_SLUG} over TLS"),
+                REPO_RELEASES_URL.to_string(),
+            ),
+            UpdatePhase::UpToDate { latest_tag } => (
+                "UP TO DATE",
+                theme::EMERALD_BRIGHT,
+                format!("You're on the latest version (v{CURRENT_VERSION})"),
+                format!("Latest GitHub release: {latest_tag}"),
+                REPO_RELEASES_URL.to_string(),
+            ),
+            UpdatePhase::Available(rel) => {
+                let sz = if rel.asset_size > 0 {
+                    format!(" · {:.1} MB", rel.asset_size as f64 / (1024.0 * 1024.0))
+                } else {
+                    String::new()
+                };
+                let date = if rel.published_date.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", rel.published_date)
+                };
+                (
+                    "UPDATE AVAILABLE",
+                    theme::EMERALD_BRIGHT,
+                    format!("{} is ready to install{date}{sz}", rel.title),
+                    rel.summary.clone(),
+                    rel.html_url.clone(),
+                )
+            }
+            UpdatePhase::Downloading {
+                release,
+                downloaded,
+                total,
+            } => {
+                let pct = if *total > 0 {
+                    ((*downloaded as f64 / *total as f64) * 100.0).clamp(0.0, 100.0)
+                } else {
+                    0.0
+                };
+                let dl_mb = *downloaded as f64 / (1024.0 * 1024.0);
+                let tot_mb = *total as f64 / (1024.0 * 1024.0);
+                (
+                    "DOWNLOADING",
+                    theme::EMERALD_BRIGHT,
+                    format!("Downloading FrameGuard {}...", release.tag),
+                    if *total > 0 {
+                        format!("{pct:.0}% · {dl_mb:.2} / {tot_mb:.2} MB — will launch installer automatically")
+                    } else {
+                        format!("{dl_mb:.2} MB downloaded...")
+                    },
+                    release.html_url.clone(),
+                )
+            }
+            UpdatePhase::Launching { tag } => (
+                "INSTALLING",
+                theme::EMERALD_BRIGHT,
+                format!("Launching FrameGuard {tag} updater..."),
+                "Restoring normal mode and handing off to the installer".to_string(),
+                REPO_RELEASES_URL.to_string(),
+            ),
+            UpdatePhase::Error(err) => (
+                "CHECK FAILED",
+                theme::AMBER,
+                format!("Update check failed (current: v{CURRENT_VERSION})"),
+                err.clone(),
+                REPO_RELEASES_URL.to_string(),
+            ),
+        };
+
+        // Status pill top-right
+        let pill_w = (surf.measure_text(pill_txt, self.fonts.sans_11_bold).0 + 22).max(78);
+        let st_pill = Rect::new(cu.right() - pill_w - 15, cu.y + 9, pill_w, 20);
+        surf.fill_rounded_rect(
+            st_pill,
+            10.0,
+            pill_col.with_alpha(30),
+            Some(pill_col.with_alpha(110)),
+        );
+        surf.draw_text(pill_txt, st_pill, self.fonts.sans_11_bold, pill_col, Align::Center);
+
+        surf.draw_text(
+            &headline,
+            Rect::new(cu.x + 15, cu.y + 36, cu.w - 260, 20),
+            self.fonts.sans_13_semi,
+            theme::TEXT_PRIMARY,
+            Align::Left,
+        );
+        surf.draw_text(
+            &subline,
+            Rect::new(cu.x + 15, cu.y + 57, cu.w - 260, 17),
+            self.fonts.sans_11,
+            theme::TEXT_SECONDARY,
+            Align::Left,
+        );
+
+        // Action buttons on right side of update card
+        let btn_sec = Rect::new(cu.right() - 110, cu.y + 42, 95, 28);
+        let hov_sec = hover_match(hover, btn_sec);
+        surf.fill_rounded_rect(
+            btn_sec,
+            8.0,
+            if hov_sec { theme::BG_PILL_HOVER } else { theme::BG_PILL },
+            Some(theme::BORDER_STRONG),
+        );
+        surf.draw_text(
+            "GitHub",
+            btn_sec,
+            self.fonts.sans_11_bold,
+            theme::TEXT_PRIMARY,
+            Align::Center,
+        );
+        if btn_sec.y >= scroll_area.y && btn_sec.bottom() <= scroll_area.bottom() {
+            self.push_hit(btn_sec, Action::OpenReleaseUrl(release_url), true);
+        }
+
+        let btn_pri = Rect::new(btn_sec.x - 146, cu.y + 42, 138, 28);
+        match &upd.phase {
+            UpdatePhase::Available(_) => {
+                let hov = hover_match(hover, btn_pri);
+                surf.fill_rounded_rect(
+                    btn_pri,
+                    8.0,
+                    if hov { theme::EMERALD_HOVER } else { theme::EMERALD_BRIGHT },
+                    None,
+                );
+                surf.draw_text(
+                    "Download & Install",
+                    btn_pri,
+                    self.fonts.sans_11_bold,
+                    theme::TEXT_EMERALD_INK,
+                    Align::Center,
+                );
+                if btn_pri.y >= scroll_area.y && btn_pri.bottom() <= scroll_area.bottom() {
+                    self.push_hit(btn_pri, Action::DownloadInstallUpdate, true);
+                }
+            }
+            UpdatePhase::Checking | UpdatePhase::Downloading { .. } | UpdatePhase::Launching { .. } => {
+                surf.fill_rounded_rect(btn_pri, 8.0, theme::BG_INSET, Some(theme::BORDER));
+                surf.draw_text(
+                    if is_dl { "Downloading..." } else { "Working..." },
+                    btn_pri,
+                    self.fonts.sans_11_bold,
+                    theme::TEXT_MUTED,
+                    Align::Center,
+                );
+            }
+            _ => {
+                let hov = hover_match(hover, btn_pri);
+                surf.fill_rounded_rect(
+                    btn_pri,
+                    8.0,
+                    if hov { theme::EMERALD.with_alpha(52) } else { theme::EMERALD.with_alpha(30) },
+                    Some(theme::BORDER_EMERALD),
+                );
+                surf.draw_text(
+                    "Check for Updates",
+                    btn_pri,
+                    self.fonts.sans_11_bold,
+                    theme::EMERALD_BRIGHT,
+                    Align::Center,
+                );
+                if btn_pri.y >= scroll_area.y && btn_pri.bottom() <= scroll_area.bottom() {
+                    self.push_hit(btn_pri, Action::CheckUpdates, true);
+                }
+            }
+        }
+
+        // Progress bar when downloading (or subtle spacer when update available)
+        if let UpdatePhase::Downloading {
+            downloaded, total, ..
+        } = &upd.phase
+        {
+            let bar = Rect::new(cu.x + 15, cu.y + 84, cu.w - 30, 8);
+            surf.fill_rounded_rect(bar, 4.0, theme::BG_TRACK, None);
+            let frac = if *total > 0 {
+                (*downloaded as f32 / *total as f32).clamp(0.02, 1.0)
+            } else {
+                0.25
+            };
+            let fill_w = ((bar.w as f32) * frac).round() as i32;
+            surf.fill_rounded_rect(Rect::new(bar.x, bar.y, fill_w.max(8), bar.h), 4.0, theme::EMERALD_BRIGHT, None);
+        }
+
+        // Auto-check toggle row at bottom of update card
+        let auto_y = cu.bottom() - 50;
+        surf.fill_rect(Rect::new(cu.x + 15, auto_y, cu.w - 30, 1), theme::BORDER);
+        surf.draw_text(
+            "Automatically Check for GitHub Updates on Startup",
+            Rect::new(cu.x + 15, auto_y + 7, cu.w - 110, 18),
+            self.fonts.sans_12_semi,
+            theme::TEXT_PRIMARY,
+            Align::Left,
+        );
+        surf.draw_text(
+            "Quietly checks once on launch and notifies inside Settings when a new release drops",
+            Rect::new(cu.x + 15, auto_y + 26, cu.w - 110, 16),
+            self.fonts.sans_11,
+            theme::TEXT_SECONDARY,
+            Align::Left,
+        );
+        let sw_upd = Rect::new(cu.right() - 54, auto_y + 15, 38, 20);
+        draw_switch(surf, sw_upd, cfg.auto_check_updates);
+        if sw_upd.y >= scroll_area.y && sw_upd.bottom() <= scroll_area.bottom() {
+            self.push_hit(sw_upd, Action::ToggleAutoCheckUpdates, true);
+        }
+        y = cu.bottom() + 12;
+
+        // Card 2: General App Settings (moved from Automation)
+        let app_rows: [(&str, &str, bool, Action, Option<(&str, Action)>); 2] = [
+            (
+                "Start with Windows (Silent Tray Mode, Admin)",
+                "Runs pure native Rust daemon in tray (<1 MB RAM, <0.1% CPU)",
+                eng.autostart_enabled,
+                Action::ToggleAutoStart,
+                None,
+            ),
+            (
+                "Show Animated Optimization Toast on Game Start",
+                "Displays a smooth non-focus-stealing Neo's Noir notification when optimizing",
+                cfg.show_optimization_toast,
+                Action::ToggleShowToast,
+                Some(("Test Toast", Action::TestToast)),
+            ),
+        ];
+
+        let c_app_h = 34 + app_rows.len() as i32 * row_h + 6;
+        let c_app = Rect::new(scroll_area.x, y, scroll_area.w, c_app_h);
+        surf.fill_rounded_rect(c_app, theme::RADIUS_CARD, theme::BG_CARD, Some(theme::BORDER));
+        surf.draw_text(
+            "GENERAL APP SETTINGS",
+            Rect::new(c_app.x + 15, c_app.y + 11, 220, 15),
+            self.fonts.sans_11_bold,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+
+        let mut ry = c_app.y + 32;
+        for (i, (title, sub, val, act, extra)) in app_rows.into_iter().enumerate() {
+            if i > 0 {
+                surf.fill_rect(Rect::new(c_app.x + 15, ry, c_app.w - 30, 1), theme::BORDER);
+            }
+            surf.draw_text(title, Rect::new(c_app.x + 15, ry + 6, c_app.w - 190, 18), self.fonts.sans_12_semi, theme::TEXT_PRIMARY, Align::Left);
+            surf.draw_text(sub, Rect::new(c_app.x + 15, ry + 25, c_app.w - 190, 16), self.fonts.sans_11, theme::TEXT_SECONDARY, Align::Left);
+
+            if let Some((btn_lbl, btn_act)) = extra {
+                let br = Rect::new(c_app.right() - 146, ry + 11, 82, 24);
+                let hov = hover_match(hover, br);
+                surf.fill_rounded_rect(br, 7.0, if hov { theme::BG_PILL_HOVER } else { theme::BG_PILL }, Some(theme::BORDER_STRONG));
+                surf.draw_text(btn_lbl, br, self.fonts.sans_11_bold, theme::TEXT_PRIMARY, Align::Center);
+                if br.y >= scroll_area.y && br.bottom() <= scroll_area.bottom() {
+                    self.push_hit(br, btn_act, true);
+                }
+            }
+
+            let sw = Rect::new(c_app.right() - 54, ry + 14, 38, 20);
+            draw_switch(surf, sw, val);
+            if sw.y >= scroll_area.y && sw.bottom() <= scroll_area.bottom() {
+                self.push_hit(sw, act, true);
+            }
+            ry += row_h;
+        }
+        y = c_app.bottom() + 12;
+
+        // Card 3: Thermal Thresholds (moved from Automation)
         let c2 = Rect::new(scroll_area.x, y, scroll_area.w, 134);
         surf.fill_rounded_rect(c2, theme::RADIUS_CARD, theme::BG_CARD, Some(theme::BORDER));
         surf.draw_text("THERMAL THRESHOLDS", Rect::new(c2.x + 15, c2.y + 11, 200, 15), self.fonts.sans_11_bold, theme::TEXT_MUTED, Align::Left);
@@ -2525,6 +2864,45 @@ impl DashboardWindow {
             scroll_area,
             hover,
         );
+        y = c2.bottom() + 12;
+
+        // Card 4: About FrameGuard & Config Folder
+        let c3 = Rect::new(scroll_area.x, y, scroll_area.w, 68);
+        surf.fill_rounded_rect(c3, theme::RADIUS_CARD, theme::BG_CARD, Some(theme::BORDER));
+        surf.draw_brand_logo(Rect::new(c3.x + 15, c3.y + 16, 36, 36), theme::EMERALD_BRIGHT, true);
+        surf.draw_text(
+            &format!("FrameGuard v{CURRENT_VERSION}  ·  Native Rust & Win32"),
+            Rect::new(c3.x + 62, c3.y + 16, c3.w - 230, 18),
+            self.fonts.sans_12_semi,
+            theme::TEXT_PRIMARY,
+            Align::Left,
+        );
+        let cfg_path = AppConfig::config_path();
+        surf.draw_text(
+            &format!("Config: {}", cfg_path.display()),
+            Rect::new(c3.x + 62, c3.y + 36, c3.w - 230, 16),
+            self.fonts.mono_11,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        let btn_cfg = Rect::new(c3.right() - 146, c3.y + 20, 130, 28);
+        let hov_cfg = hover_match(hover, btn_cfg);
+        surf.fill_rounded_rect(
+            btn_cfg,
+            8.0,
+            if hov_cfg { theme::BG_PILL_HOVER } else { theme::BG_PILL },
+            Some(theme::BORDER_STRONG),
+        );
+        surf.draw_text(
+            "Open Config Folder",
+            btn_cfg,
+            self.fonts.sans_11_bold,
+            theme::TEXT_PRIMARY,
+            Align::Center,
+        );
+        if btn_cfg.y >= scroll_area.y && btn_cfg.bottom() <= scroll_area.bottom() {
+            self.push_hit(btn_cfg, Action::OpenConfigFolder, true);
+        }
 
         surf.pop_clip(prev_c);
     }
@@ -2900,6 +3278,30 @@ impl DashboardWindow {
                     eng.set_autostart_enabled(next);
                 }
                 self.repaint();
+            }
+            Action::ToggleAutoCheckUpdates => {
+                if let Ok(mut eng) = self.engine.lock() {
+                    eng.config.auto_check_updates = !eng.config.auto_check_updates;
+                    eng.save_config();
+                }
+                self.repaint();
+            }
+            Action::CheckUpdates => {
+                self.updater.check_async(self.host_hwnd, false);
+                self.repaint();
+            }
+            Action::DownloadInstallUpdate => {
+                self.updater.download_and_install_async(self.host_hwnd);
+                self.repaint();
+            }
+            Action::OpenReleaseUrl(url) => {
+                updater::open_url(&url);
+            }
+            Action::OpenConfigFolder => {
+                let p = AppConfig::config_path();
+                if let Some(dir) = p.parent() {
+                    updater::open_folder(dir);
+                }
             }
             Action::StepGpuHot(d) => {
                 if let Ok(mut eng) = self.engine.lock() {
@@ -3368,8 +3770,12 @@ impl DashboardWindow {
                     self.repaint();
                 }
             }
+            Tab::Automation => {
+                self.scroll_automation = (self.scroll_automation + step).clamp(0, 180);
+                self.repaint();
+            }
             Tab::Settings => {
-                self.scroll_settings = (self.scroll_settings + step).clamp(0, 420);
+                self.scroll_settings = (self.scroll_settings + step).clamp(0, 160);
                 self.repaint();
             }
             _ => {}
@@ -3696,13 +4102,32 @@ fn draw_nav_icon(surf: &mut Surface, tab: Tab, x: i32, y: i32, col: Color) {
             surf.fill_rect(Rect::new(x + 3, y + 5, 5, 2), col);
             surf.fill_rect(Rect::new(x + 10, y + 5, 2, 5), col);
         }
-        Tab::Settings => {
+        Tab::Automation => {
             surf.draw_line_aa((x + 1) as f32, (y + 4) as f32, (x + 14) as f32, (y + 4) as f32, 1.3, col);
             surf.draw_line_aa((x + 1) as f32, (y + 8) as f32, (x + 14) as f32, (y + 8) as f32, 1.3, col);
             surf.draw_line_aa((x + 1) as f32, (y + 12) as f32, (x + 14) as f32, (y + 12) as f32, 1.3, col);
             surf.fill_circle((x + 5) as f32, (y + 4) as f32, 2.0, col);
             surf.fill_circle((x + 10) as f32, (y + 8) as f32, 2.0, col);
             surf.fill_circle((x + 6) as f32, (y + 12) as f32, 2.0, col);
+        }
+        Tab::Settings => {
+            // Crisp gear icon
+            let cx = (x + 7) as f32 + 0.5;
+            let cy = (y + 7) as f32 + 0.5;
+            surf.stroke_circle(cx, cy, 4.4, 1.5, col);
+            surf.fill_circle(cx, cy, 1.6, col);
+            for k in 0..8 {
+                let ang = (k as f32) * std::f32::consts::FRAC_PI_4;
+                let (s, c) = ang.sin_cos();
+                surf.draw_line_aa(
+                    cx + c * 4.8,
+                    cy + s * 4.8,
+                    cx + c * 6.7,
+                    cy + s * 6.7,
+                    1.5,
+                    col,
+                );
+            }
         }
     }
 }

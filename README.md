@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-Edition%202024-16C784?style=flat-square&logo=rust&logoColor=white&labelColor=131417" alt="Rust Edition 2024" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-38BDF8?style=flat-square&logo=windows&logoColor=white&labelColor=131417" alt="Windows 10 / 11" />
-  <img src="https://img.shields.io/badge/Version-v0.1.0--beta-16C784?style=flat-square&labelColor=131417" alt="Version v0.1.0-beta" />
+  <img src="https://img.shields.io/badge/Version-v0.2.0-16C784?style=flat-square&labelColor=131417" alt="Version v0.2.0" />
   <img src="https://img.shields.io/badge/Idle%20RAM-%3C%201%20MB-16C784?style=flat-square&labelColor=131417" alt="Idle RAM under 1 MB" />
   <img src="https://img.shields.io/badge/Anti--Cheat-Zero%20Injection-10B981?style=flat-square&labelColor=131417" alt="Anti-Cheat Safe" />
 </p>
@@ -38,7 +38,7 @@ Modern gaming laptops and desktops frequently suffer from **CPU boost spikes ste
 
 ### Hybrid CPU & Background Optimization
 - **P-Core Scheduling & Core Unparking**: Unparks CPU cores (AC & DC) and configures Windows heterogeneous scheduling to prefer P-Cores for foreground game threads on hybrid architectures.
-- **Dynamic ProBalance**: Automatically restrains background processes that spike CPU usage while a game is active.
+- **Dynamic Spike Guard**: Automatically restrains background processes that spike CPU usage while a game is active.
 - **Windows 11 EcoQoS & Background Hog Taming**: Pushes configured background apps (Discord, browsers, Steam WebHelper, OneDrive, Spotify, Search Indexer, etc.) to EcoQoS and low I/O priority while you play.
 - **Game Priority & Timer Resolution**: Elevates active game priority (with optional Windows IFEO registry profiles for anti-cheat-protected titles) and boosts Windows timer resolution for tighter frame pacing.
 - **Memory & Temp Hygiene**: Optional automatic Standby RAM purge and `%TEMP%` cleanup on game launch or on demand from the tray.
@@ -60,6 +60,7 @@ Modern gaming laptops and desktops frequently suffer from **CPU boost spikes ste
   - **Emerald** — Active Cool (Gaming Mode engaged)
   - **Amber** — Thermal Guard (active step-down protecting GPU headroom)
 - **Non-Focus-Stealing Optimization Toast**: Brief animated Neo's Noir notification when Gaming Mode engages.
+- **In-App GitHub Auto-Updater**: Quietly checks GitHub Releases on startup and lets you download and install new releases with live progress right inside **Settings → Software Updates**.
 
 ---
 
@@ -80,7 +81,7 @@ Modern gaming laptops and desktops frequently suffer from **CPU boost spikes ste
 ## Quick Start
 
 ### Option 1 — Self-Contained Native Installer (Recommended)
-Download and run `FrameGuard-Setup-0.1.0-beta.exe` from [GitHub Releases](https://github.com/akiistaken/FrameGuard/releases) (or the local `dist/` folder). The native Setup Wizard can automatically:
+Download and run `FrameGuard-Setup-0.2.0.exe` from [GitHub Releases](https://github.com/akiistaken/FrameGuard/releases) (or the local `dist/` folder). The native Setup Wizard can automatically:
 1. Install FrameGuard to `C:\Program Files\FrameGuard`
 2. Create the **`FrameGuard Cool & Steady`** Windows power plan
 3. Register a zero-UAC silent Admin logon task (`FrameGuard_AutoStart`)
@@ -98,7 +99,7 @@ Download and run `FrameGuard-Setup-0.1.0-beta.exe` from [GitHub Releases](https:
 cargo build --release --bin frameguard
 ```
 
-**Build both the release binary and the self-contained Setup Wizard (`dist/FrameGuard-Setup-0.1.0-beta.exe`):**
+**Build both the release binary and the self-contained Setup Wizard (`dist/FrameGuard-Setup-0.2.0.exe`):**
 ```powershell
 .\scripts\build-installer.ps1
 ```
@@ -139,7 +140,8 @@ FrameGuard/
     ├── main.rs                    # Win32 host loop, hotkeys, Raw Input & engine tick
     ├── engine.rs                  # Thermal state machine, auto-detect & step-down logic
     ├── power.rs                   # Windows Power Plan GUIDs, MHz ceiling & P-Core scheduling
-    ├── system.rs                  # ProBalance, EcoQoS, IFEO, Standby RAM purge & autostart
+    ├── system.rs                  # Spike Guard, EcoQoS, IFEO, Standby RAM purge & autostart
+    ├── updater.rs                 # Native WinHTTP GitHub Releases in-app auto-updater
     ├── telemetry.rs               # CPU/GPU/RAM sensors (PDH & NVML) + game detection
     ├── fps.rs                     # Anti-cheat-safe ETW DXGI FPS & latency monitor
     ├── ping.rs                    # Low-overhead background ICMP ping monitor

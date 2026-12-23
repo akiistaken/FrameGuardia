@@ -56,7 +56,7 @@ impl NativeTray {
             last_tooltip: String::new(),
             added: false,
         };
-        tray.add("FrameGuard v0.1.0 (beta) — Standby");
+        tray.add("FrameGuard v0.2.0 — Standby");
         tray
     }
 

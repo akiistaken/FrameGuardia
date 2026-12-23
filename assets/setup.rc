@@ -2,10 +2,10 @@
 1 24 "setup.manifest"
 
 1 VERSIONINFO
-FILEVERSION     0,1,0,0
-PRODUCTVERSION  0,1,0,0
+FILEVERSION     0,2,0,0
+PRODUCTVERSION  0,2,0,0
 FILEFLAGSMASK   0x3fL
-FILEFLAGS       0x2L
+FILEFLAGS       0x0L
 FILEOS          0x40004L
 FILETYPE        0x1L
 FILESUBTYPE     0x0L
@@ -15,12 +15,12 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName",      "FrameGuard"
-            VALUE "FileDescription",  "FrameGuard v0.1.0 (beta) Setup & Uninstaller"
-            VALUE "FileVersion",      "0.1.0 (beta)"
-            VALUE "InternalName",     "FrameGuard-Setup-0.1.0-beta.exe"
-            VALUE "OriginalFilename", "FrameGuard-Setup-0.1.0-beta.exe"
+            VALUE "FileDescription",  "FrameGuard v0.2.0 Setup & Uninstaller"
+            VALUE "FileVersion",      "0.2.0"
+            VALUE "InternalName",     "FrameGuard-Setup-0.2.0.exe"
+            VALUE "OriginalFilename", "FrameGuard-Setup-0.2.0.exe"
             VALUE "ProductName",      "FrameGuard"
-            VALUE "ProductVersion",   "v0.1.0 (beta)"
+            VALUE "ProductVersion",   "v0.2.0"
         END
     END
     BLOCK "VarFileInfo"
