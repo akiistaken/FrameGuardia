@@ -38,9 +38,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_SETICON, WNDCLASSW, WS_POPUP, WS_VISIBLE,
 };
 
-const APP_VERSION: &str = "v1.1.0";
-const DISPLAY_NAME: &str = "FrameGuardia 1.1.0";
-const DISPLAY_VERSION: &str = "1.1.0";
+const APP_VERSION: &str = "v1.1.1";
+const DISPLAY_NAME: &str = "FrameGuardia 1.1.1";
+const DISPLAY_VERSION: &str = "1.1.1";
 const INSTALL_DIR: &str = r"C:\Program Files\FrameGuardia";
 const TASK_NAME: &str = "FrameGuardia_AutoStart";
 const LEGACY_TASK_NAME: &str = "FrameGuard_AutoStart";
@@ -152,11 +152,11 @@ impl SetupWindow {
         let ptr = Box::into_raw(st);
         let cls = to_wide(SETUP_CLASS);
         let title = to_wide(if uninstall_mode {
-            "Uninstall FrameGuardia v1.1.0"
+            "Uninstall FrameGuardia v1.1.1"
         } else if update_mode {
-            "Update FrameGuardia v1.1.0"
+            "Update FrameGuardia v1.1.1"
         } else {
-            "FrameGuardia v1.1.0 Setup"
+            "FrameGuardia v1.1.1 Setup"
         });
 
         let hwnd = unsafe {
@@ -416,9 +416,9 @@ impl SetupWindow {
             Stage::Installing | Stage::Uninstalling => {
                 let heading = if self.stage == Stage::Installing {
                     if self.is_update {
-                        "Updating FrameGuardia v1.1.0..."
+                        "Updating FrameGuardia v1.1.1..."
                     } else {
-                        "Installing FrameGuardia v1.1.0..."
+                        "Installing FrameGuardia v1.1.1..."
                     }
                 } else {
                     "Uninstalling FrameGuardia..."
@@ -470,9 +470,9 @@ impl SetupWindow {
 
                 surf.draw_text(
                     if self.is_update {
-                        "FrameGuardia v1.1.0 Updated!"
+                        "FrameGuardia v1.1.1 Updated!"
                     } else {
-                        "FrameGuardia v1.1.0 Installed!"
+                        "FrameGuardia v1.1.1 Installed!"
                     },
                     Rect::new(body.x + 20, body.y + 82, body.w - 40, 24),
                     self.fonts.sans_17_bold,
@@ -503,7 +503,7 @@ impl SetupWindow {
 
             Stage::UninstallReady => {
                 surf.draw_text(
-                    "Uninstall FrameGuardia v1.1.0?",
+                    "Uninstall FrameGuardia v1.1.1?",
                     Rect::new(body.x + 20, body.y + 28, body.w - 40, 26),
                     self.fonts.sans_17_bold,
                     theme::TEXT_PRIMARY,
@@ -736,9 +736,9 @@ fn run_install(opts: InstallOpts, prog: Arc<Mutex<ProgressState>>, hwnd: usize) 
         hwnd,
         30,
         if opts.is_update {
-            "Updating FrameGuardia v1.1.0 binaries..."
+            "Updating FrameGuardia v1.1.1 binaries..."
         } else {
-            "Installing FrameGuardia v1.1.0 binaries..."
+            "Installing FrameGuardia v1.1.1 binaries..."
         },
     );
     let dir = PathBuf::from(INSTALL_DIR);
@@ -1110,10 +1110,10 @@ fn create_shortcuts(app_path: &Path) {
          $smDir = Join-Path $env:ProgramData 'Microsoft\\Windows\\Start Menu\\Programs\\FrameGuardia'; \
          New-Item -ItemType Directory -Force -Path $smDir | Out-Null; \
          $s1 = $ws.CreateShortcut((Join-Path $smDir 'FrameGuardia.lnk')); \
-         $s1.TargetPath = '{target}'; $s1.WorkingDirectory = '{workdir}'; $s1.IconLocation = '{target},0'; $s1.Description = 'FrameGuardia v1.1.0'; $s1.Save(); \
+         $s1.TargetPath = '{target}'; $s1.WorkingDirectory = '{workdir}'; $s1.IconLocation = '{target},0'; $s1.Description = 'FrameGuardia v1.1.1'; $s1.Save(); \
          $desk = Join-Path $env:PUBLIC 'Desktop\\FrameGuardia.lnk'; \
          $s2 = $ws.CreateShortcut($desk); \
-         $s2.TargetPath = '{target}'; $s2.WorkingDirectory = '{workdir}'; $s2.IconLocation = '{target},0'; $s2.Description = 'FrameGuardia v1.1.0'; $s2.Save();"
+         $s2.TargetPath = '{target}'; $s2.WorkingDirectory = '{workdir}'; $s2.IconLocation = '{target},0'; $s2.Description = 'FrameGuardia v1.1.1'; $s2.Save();"
     );
     let _ = Command::new("powershell")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])

@@ -2,8 +2,8 @@
 1 24 "setup.manifest"
 
 1 VERSIONINFO
-FILEVERSION     1,1,0,0
-PRODUCTVERSION  1,1,0,0
+FILEVERSION     1,1,1,0
+PRODUCTVERSION  1,1,1,0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          0x40004L
@@ -15,12 +15,12 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName",      "FrameGuardia"
-            VALUE "FileDescription",  "FrameGuardia v1.1.0 Setup & Uninstaller"
-            VALUE "FileVersion",      "1.1.0"
-            VALUE "InternalName",     "FrameGuardia-Setup-1.1.0.exe"
-            VALUE "OriginalFilename", "FrameGuardia-Setup-1.1.0.exe"
+            VALUE "FileDescription",  "FrameGuardia v1.1.1 Setup & Uninstaller"
+            VALUE "FileVersion",      "1.1.1"
+            VALUE "InternalName",     "FrameGuardia-Setup-1.1.1.exe"
+            VALUE "OriginalFilename", "FrameGuardia-Setup-1.1.1.exe"
             VALUE "ProductName",      "FrameGuardia"
-            VALUE "ProductVersion",   "v1.1.0"
+            VALUE "ProductVersion",   "v1.1.1"
         END
     END
     BLOCK "VarFileInfo"

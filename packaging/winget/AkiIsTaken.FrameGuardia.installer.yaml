@@ -1,13 +1,13 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 PackageIdentifier: AkiIsTaken.FrameGuardia
-PackageVersion: 1.1.0
+PackageVersion: 1.1.1
 InstallerType: portable
 Commands:
   - frameguardia
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/akiistaken/FrameGuardia/releases/download/v1.1.0/FrameGuardia-Portable-1.1.0.zip
-    InstallerSha256: 326DAAA3BCC95B2F33CAF7D9DA359005FE137CC8890E94C86CDF3E77C71B092E
+    InstallerUrl: https://github.com/akiistaken/FrameGuardia/releases/download/v1.1.1/FrameGuardia-Portable-1.1.1.zip
+    InstallerSha256: 6D324E39A835131DEFA12F9D95C93C2BF020F99E423AC37A48143725A6276B91
     NestedInstallerType: portable
     NestedInstallerFiles:
       - RelativeFilePath: frameguardia.exe

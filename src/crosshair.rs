@@ -7,7 +7,7 @@ use crate::config::{parse_hex_rgb, CrosshairConfig, CrosshairMode, CrosshairShap
 use crate::theme::Color;
 use libloading::{Library, Symbol};
 use std::ffi::c_void;
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -40,20 +40,64 @@ pub struct MonitorBounds {
     pub primary: bool,
 }
 
+#[repr(C)]
+struct MonitorInfo {
+    cb_size: u32,
+    rc_monitor: RECT,
+    rc_work: RECT,
+    dw_flags: u32,
+}
+#[repr(C)]
+struct CursorInfo {
+    cb_size: u32,
+    flags: u32,
+    h_cursor: *mut c_void,
+    pt_screen_pos: POINT,
+}
+
+type MonitorEnumProc = unsafe extern "system" fn(*mut c_void, *mut c_void, *const RECT, isize) -> i32;
+type FnEnumDisplayMonitors =
+    unsafe extern "system" fn(*mut c_void, *const RECT, MonitorEnumProc, isize) -> i32;
+type FnGetMonitorInfoW = unsafe extern "system" fn(*mut c_void, *mut MonitorInfo) -> i32;
+type FnGetCursorInfo = unsafe extern "system" fn(*mut CursorInfo) -> i32;
+
+struct CachedUser32 {
+    _lib: Library,
+    enum_monitors: Option<FnEnumDisplayMonitors>,
+    get_monitor_info: Option<FnGetMonitorInfoW>,
+    get_cursor_info: Option<FnGetCursorInfo>,
+}
+unsafe impl Send for CachedUser32 {}
+unsafe impl Sync for CachedUser32 {}
+
+fn user32_api() -> Option<&'static CachedUser32> {
+    static CELL: OnceLock<Option<CachedUser32>> = OnceLock::new();
+    CELL.get_or_init(|| unsafe {
+        let lib = Library::new("user32.dll").ok()?;
+        let enum_monitors = lib
+            .get::<FnEnumDisplayMonitors>(b"EnumDisplayMonitors\0")
+            .ok()
+            .map(|f| *f);
+        let get_monitor_info = lib
+            .get::<FnGetMonitorInfoW>(b"GetMonitorInfoW\0")
+            .ok()
+            .map(|f| *f);
+        let get_cursor_info = lib
+            .get::<FnGetCursorInfo>(b"GetCursorInfo\0")
+            .ok()
+            .map(|f| *f);
+        Some(CachedUser32 {
+            _lib: lib,
+            enum_monitors,
+            get_monitor_info,
+            get_cursor_info,
+        })
+    })
+    .as_ref()
+}
+
 /// Enumerates connected Windows displays (primary monitor always placed at index 0).
 pub fn enumerate_monitors() -> Vec<MonitorBounds> {
-    #[repr(C)]
-    struct MonitorInfo {
-        cb_size: u32,
-        rc_monitor: RECT,
-        rc_work: RECT,
-        dw_flags: u32,
-    }
-    type EnumProc = unsafe extern "system" fn(*mut c_void, *mut c_void, *const RECT, isize) -> i32;
-    type FnEnumDisplayMonitors =
-        unsafe extern "system" fn(*mut c_void, *const RECT, EnumProc, isize) -> i32;
-    type FnGetMonitorInfoW = unsafe extern "system" fn(*mut c_void, *mut MonitorInfo) -> i32;
-
     struct Ctx {
         get_info: FnGetMonitorInfoW,
         list: Vec<MonitorBounds>,
@@ -105,24 +149,21 @@ pub fn enumerate_monitors() -> Vec<MonitorBounds> {
     }
 
     let mut ctx_list: Vec<MonitorBounds> = Vec::new();
-    if let Ok(u32_lib) = unsafe { Library::new("user32.dll") } {
-        unsafe {
-            if let (Ok(enum_fn), Ok(info_fn)) = (
-                u32_lib.get::<FnEnumDisplayMonitors>(b"EnumDisplayMonitors\0"),
-                u32_lib.get::<FnGetMonitorInfoW>(b"GetMonitorInfoW\0"),
-            ) {
-                let mut ctx = Ctx {
-                    get_info: *info_fn,
-                    list: Vec::new(),
-                };
+    if let Some(api) = user32_api() {
+        if let (Some(enum_fn), Some(info_fn)) = (api.enum_monitors, api.get_monitor_info) {
+            let mut ctx = Ctx {
+                get_info: info_fn,
+                list: Vec::new(),
+            };
+            unsafe {
                 let _ = enum_fn(
                     std::ptr::null_mut(),
                     std::ptr::null(),
                     cb,
                     &mut ctx as *mut Ctx as isize,
                 );
-                ctx_list = ctx.list;
             }
+            ctx_list = ctx.list;
         }
     }
 
@@ -148,29 +189,18 @@ pub fn monitor_count() -> usize {
 }
 
 /// Returns `true` when the standard Windows mouse cursor is currently visible on screen
-/// (e.g., buy menus, inventory, scoreboard, desktop). Zero injection, ~1 µs Win32 `GetCursorInfo`.
+/// (e.g., buy menus, inventory, scoreboard, desktop). Zero injection, cached function pointer (~1 µs).
 pub fn is_system_cursor_visible() -> bool {
-    #[repr(C)]
-    struct CursorInfo {
-        cb_size: u32,
-        flags: u32,
-        h_cursor: *mut c_void,
-        pt_screen_pos: POINT,
-    }
-    type FnGetCursorInfo = unsafe extern "system" fn(*mut CursorInfo) -> i32;
     const CURSOR_SHOWING: u32 = 0x0000_0001;
-
-    if let Ok(u32_lib) = unsafe { Library::new("user32.dll") } {
-        if let Ok(f) = unsafe { u32_lib.get::<FnGetCursorInfo>(b"GetCursorInfo\0") } {
-            let mut ci = CursorInfo {
-                cb_size: std::mem::size_of::<CursorInfo>() as u32,
-                flags: 0,
-                h_cursor: std::ptr::null_mut(),
-                pt_screen_pos: POINT { x: 0, y: 0 },
-            };
-            if unsafe { f(&mut ci) } != 0 {
-                return (ci.flags & CURSOR_SHOWING) != 0;
-            }
+    if let Some(f) = user32_api().and_then(|a| a.get_cursor_info) {
+        let mut ci = CursorInfo {
+            cb_size: std::mem::size_of::<CursorInfo>() as u32,
+            flags: 0,
+            h_cursor: std::ptr::null_mut(),
+            pt_screen_pos: POINT { x: 0, y: 0 },
+        };
+        if unsafe { f(&mut ci) } != 0 {
+            return (ci.flags & CURSOR_SHOWING) != 0;
         }
     }
     false

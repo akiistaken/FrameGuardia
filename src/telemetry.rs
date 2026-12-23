@@ -8,6 +8,7 @@ use libloading::{Library, Symbol};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
+use std::sync::OnceLock;
 use std::time::Instant;
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
 use windows_sys::Win32::System::Registry::{
@@ -735,7 +736,7 @@ impl TelemetryMonitor {
             }
 
             // Prune exited PIDs every 8 scans to keep HashMap compact without per-tick churn
-            if cur_gen % 8 == 0 {
+            if cur_gen.is_multiple_of(8) {
                 self.pid_cache.retain(|_, v| v.seen_gen == cur_gen);
             }
         }
@@ -1112,18 +1113,29 @@ unsafe extern "C" fn adl_malloc_cb(size: i32) -> *mut c_void {
     }
     type FnGetProcessHeap = unsafe extern "system" fn() -> *mut c_void;
     type FnHeapAlloc = unsafe extern "system" fn(*mut c_void, u32, usize) -> *mut c_void;
-    if let Ok(k32) = unsafe { Library::new("kernel32.dll") } {
-        if let (Ok(get_heap), Ok(heap_alloc)) = unsafe {
-            (
-                k32.get::<FnGetProcessHeap>(b"GetProcessHeap\0"),
-                k32.get::<FnHeapAlloc>(b"HeapAlloc\0"),
-            )
-        } {
-            let heap = unsafe { get_heap() };
-            if !heap.is_null() {
-                // HEAP_ZERO_MEMORY = 0x00000008
-                return unsafe { heap_alloc(heap, 0x0000_0008, size as usize) };
-            }
+    struct CachedHeap {
+        _lib: Library,
+        get_heap: FnGetProcessHeap,
+        heap_alloc: FnHeapAlloc,
+    }
+    unsafe impl Send for CachedHeap {}
+    unsafe impl Sync for CachedHeap {}
+    static HEAP_CELL: OnceLock<Option<CachedHeap>> = OnceLock::new();
+
+    if let Some(h) = HEAP_CELL.get_or_init(|| unsafe {
+        let lib = Library::new("kernel32.dll").ok()?;
+        let get_heap = *lib.get::<FnGetProcessHeap>(b"GetProcessHeap\0").ok()?;
+        let heap_alloc = *lib.get::<FnHeapAlloc>(b"HeapAlloc\0").ok()?;
+        Some(CachedHeap {
+            _lib: lib,
+            get_heap,
+            heap_alloc,
+        })
+    }) {
+        let heap = unsafe { (h.get_heap)() };
+        if !heap.is_null() {
+            // HEAP_ZERO_MEMORY = 0x00000008
+            return unsafe { (h.heap_alloc)(heap, 0x0000_0008, size as usize) };
         }
     }
     std::ptr::null_mut()
@@ -1259,7 +1271,8 @@ fn sample_amd_adl(a: &mut AmdAdlState) -> GpuSample {
             unsafe {
                 let mut mc = 0i32;
                 // Sensor type 1 = Edge temperature (millidegrees Celsius)
-                if temp_fn(a.ctx, a.adapter_index, 1, &mut mc) == 0 && mc >= 1000 && mc <= 135_000 {
+                if temp_fn(a.ctx, a.adapter_index, 1, &mut mc) == 0 && (1000..=135_000).contains(&mc)
+                {
                     s.temp_c = (mc / 1000) as u32;
                     s.temp_available = true;
                 }
@@ -1529,7 +1542,7 @@ fn sample_wddm(w: &mut WddmGpuState) -> GpuSample {
                 };
                 if query_fn(&req) == 0 {
                     // Temperature is reported in deci-Celsius (e.g., 645 -> 64°C)
-                    if perf.temperature >= 10 && perf.temperature <= 1350 {
+                    if (10..=1350).contains(&perf.temperature) {
                         s.temp_c = perf.temperature / 10;
                         s.temp_available = true;
                     }

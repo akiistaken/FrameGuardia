@@ -549,7 +549,12 @@ pub struct AppConfig {
     pub overlay: OverlayConfig,
     #[serde(default)]
     pub crosshair: CrosshairConfig,
+    /// Schema revision used for non-destructive one-time migrations (e.g. built-in game archetypes).
+    #[serde(default)]
+    pub schema_version: u32,
 }
+
+const CURRENT_CONFIG_SCHEMA: u32 = 2;
 
 impl AppConfig {
     pub fn config_path() -> PathBuf {
@@ -560,7 +565,11 @@ impl AppConfig {
     pub fn load() -> Self {
         let path = Self::config_path();
         if let Ok(raw) = fs::read_to_string(&path) {
-            if let Ok(cfg) = serde_json::from_str::<AppConfig>(&raw) {
+            if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(raw.trim_start_matches('\u{FEFF}'))
+            {
+                if cfg.migrate_in_place() {
+                    let _ = cfg.save();
+                }
                 return cfg;
             }
         }
@@ -568,7 +577,10 @@ impl AppConfig {
         if let Ok(base) = std::env::var("LOCALAPPDATA") {
             let legacy = PathBuf::from(base).join("FrameGuard").join("config.json");
             if let Ok(raw) = fs::read_to_string(&legacy) {
-                if let Ok(cfg) = serde_json::from_str::<AppConfig>(&raw) {
+                if let Ok(mut cfg) =
+                    serde_json::from_str::<AppConfig>(raw.trim_start_matches('\u{FEFF}'))
+                {
+                    cfg.migrate_in_place();
                     let _ = cfg.save();
                     return cfg;
                 }
@@ -577,6 +589,24 @@ impl AppConfig {
         let cfg = Self::default();
         let _ = cfg.save();
         cfg
+    }
+
+    /// Applies non-destructive one-time upgrades to older `config.json` files without clobbering
+    /// user customizations (e.g. populates default `CpuBound` / `GpuBound` archetypes on built-ins).
+    fn migrate_in_place(&mut self) -> bool {
+        if self.schema_version >= CURRENT_CONFIG_SCHEMA {
+            return false;
+        }
+        let defaults = default_games();
+        for g in &mut self.games {
+            if g.builtin && g.archetype == GameArchetype::Auto {
+                if let Some(def) = defaults.iter().find(|d| d.id == g.id) {
+                    g.archetype = def.archetype;
+                }
+            }
+        }
+        self.schema_version = CURRENT_CONFIG_SCHEMA;
+        true
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -710,6 +740,7 @@ impl Default for AppConfig {
             ],
             overlay: OverlayConfig::default(),
             crosshair: CrosshairConfig::default(),
+            schema_version: CURRENT_CONFIG_SCHEMA,
         }
     }
 }
@@ -887,5 +918,21 @@ mod tests {
 
         // Bare letter without modifier must be rejected so normal typing isn't stolen
         assert!(parse_hotkey("A").is_none());
+    }
+
+    #[test]
+    fn schema_migration_populates_builtin_archetypes_without_overwriting_custom() {
+        let mut cfg = AppConfig::default();
+        cfg.schema_version = 0;
+        for g in &mut cfg.games {
+            g.archetype = GameArchetype::Auto;
+        }
+        assert!(cfg.migrate_in_place());
+        assert_eq!(cfg.schema_version, CURRENT_CONFIG_SCHEMA);
+        let val = cfg.games.iter().find(|g| g.id == "valorant").unwrap();
+        let cp = cfg.games.iter().find(|g| g.id == "cyberpunk").unwrap();
+        assert_eq!(val.archetype, GameArchetype::CpuBound);
+        assert_eq!(cp.archetype, GameArchetype::GpuBound);
+        assert!(!cfg.migrate_in_place());
     }
 }

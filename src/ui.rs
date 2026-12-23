@@ -3572,8 +3572,14 @@ impl DashboardWindow {
     fn handle_click(&mut self, x: i32, y: i32) {
         let hit = self.hits.iter().rev().find(|h| h.rect.contains(x, y)).cloned();
         let Some(hit) = hit else {
+            if self.capturing_hotkey.take().is_some() {
+                self.repaint();
+            }
             return;
         };
+        if !matches!(hit.action, Action::StartHotkeyCapture(_)) {
+            self.capturing_hotkey = None;
+        }
 
         match hit.action {
             Action::DragWindow => unsafe {

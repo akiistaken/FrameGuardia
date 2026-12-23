@@ -251,7 +251,9 @@ impl SessionStore {
     pub fn load_from(path: &Path) -> Self {
         let records = fs::read_to_string(path)
             .ok()
-            .and_then(|raw| serde_json::from_str::<Vec<SessionRecord>>(&raw).ok())
+            .and_then(|raw| {
+                serde_json::from_str::<Vec<SessionRecord>>(raw.trim_start_matches('\u{FEFF}')).ok()
+            })
             .unwrap_or_default();
         Self { records }
     }

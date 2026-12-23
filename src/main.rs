@@ -53,16 +53,17 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_NOREPEAT, MOD_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW,
     GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
     SetWindowLongPtrW, TranslateMessage, CREATESTRUCTW, GWLP_USERDATA, MSG,
     RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP, WM_APP,
-    WM_CREATE, WM_DESTROY, WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-    WM_POWERBROADCAST, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    WM_CREATE, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
 };
 
 const HOST_CLASS: &str = "FrameGuardia_HostController_v2";
 const WM_ENGINE_TICK: u32 = WM_APP + 1;
+const WM_OPEN_EXISTING: u32 = WM_APP + 2;
 const HOTKEY_OVERLAY_ID: i32 = 0x4647;
 const HOTKEY_CROSSHAIR_ID: i32 = 0x4648;
 const TIMER_CURSOR_POLL: usize = 0x4649;
@@ -342,21 +343,28 @@ fn main() {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
 
-    // 2. Single-instance guard
+    let start_minimized = std::env::args().any(|a| a.eq_ignore_ascii_case("--minimized"));
+    let start_overlay = std::env::args().any(|a| a.eq_ignore_ascii_case("--overlay"));
+    let start_crosshair = std::env::args().any(|a| a.eq_ignore_ascii_case("--crosshair"));
+
+    // 2. Single-instance guard: if already running, bring the existing Dashboard to front!
     let _mutex = unsafe {
         let name: Vec<u16> = "Global\\FrameGuardia_SingleInstance_v1\0"
             .encode_utf16()
             .collect();
         let h = CreateMutexW(std::ptr::null(), 1, name.as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
+            if !start_minimized {
+                let cls: Vec<u16> = HOST_CLASS.encode_utf16().chain(std::iter::once(0)).collect();
+                let existing = FindWindowW(cls.as_ptr(), std::ptr::null());
+                if !existing.is_null() {
+                    PostMessageW(existing, WM_OPEN_EXISTING, 0, 0);
+                }
+            }
             return;
         }
         h
     };
-
-    let start_minimized = std::env::args().any(|a| a.eq_ignore_ascii_case("--minimized"));
-    let start_overlay = std::env::args().any(|a| a.eq_ignore_ascii_case("--overlay"));
-    let start_crosshair = std::env::args().any(|a| a.eq_ignore_ascii_case("--crosshair"));
 
     let engine = Arc::new(Mutex::new(FrameGuardiaEngine::new()));
     if start_overlay || start_crosshair {
@@ -606,6 +614,17 @@ unsafe extern "system" fn host_wnd_proc(
         }
         WM_ENGINE_TICK => {
             app.handle_tick(wparam != 0);
+            0
+        }
+        WM_OPEN_EXISTING => {
+            app.open_or_focus_dashboard();
+            0
+        }
+        WM_QUERYENDSESSION => 1,
+        WM_ENDSESSION => {
+            if wparam != 0 {
+                app.shutdown_and_exit();
+            }
             0
         }
         WM_TRAY_ICON => {

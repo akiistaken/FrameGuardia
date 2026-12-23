@@ -7,6 +7,7 @@ use std::os::windows::fs::MetadataExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, FILETIME, HANDLE, INVALID_HANDLE_VALUE, LUID, MAX_PATH,
@@ -354,21 +355,39 @@ fn set_process_eco_qos(handle: HANDLE, enable: bool) -> bool {
     }
 }
 
-/// Native I/O Priority control (1 = Low, 2 = Normal) via ntdll!NtSetInformationProcess.
+/// Native I/O Priority control (1 = Low, 2 = Normal) via cached `ntdll!NtSetInformationProcess`.
 fn set_process_io_priority(handle: HANDLE, prio: u32) -> bool {
     const PROCESS_IO_PRIORITY: i32 = 33;
     type FnNtSetInformationProcess =
         unsafe extern "system" fn(HANDLE, i32, *const c_void, u32) -> i32;
-    unsafe {
-        if let Ok(nt) = Library::new("ntdll.dll") {
-            if let Ok(f) = nt.get::<FnNtSetInformationProcess>(b"NtSetInformationProcess\0") {
-                return f(
-                    handle,
-                    PROCESS_IO_PRIORITY,
-                    &prio as *const u32 as *const c_void,
-                    std::mem::size_of::<u32>() as u32,
-                ) == 0;
-            }
+    struct CachedNt {
+        _lib: Library,
+        func: Option<FnNtSetInformationProcess>,
+    }
+    unsafe impl Send for CachedNt {}
+    unsafe impl Sync for CachedNt {}
+    static NT_CELL: OnceLock<Option<CachedNt>> = OnceLock::new();
+
+    let func = NT_CELL
+        .get_or_init(|| unsafe {
+            let lib = Library::new("ntdll.dll").ok()?;
+            let func = lib
+                .get::<FnNtSetInformationProcess>(b"NtSetInformationProcess\0")
+                .ok()
+                .map(|f| *f);
+            Some(CachedNt { _lib: lib, func })
+        })
+        .as_ref()
+        .and_then(|c| c.func);
+
+    if let Some(f) = func {
+        unsafe {
+            return f(
+                handle,
+                PROCESS_IO_PRIORITY,
+                &prio as *const u32 as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            ) == 0;
         }
     }
     false
@@ -1444,7 +1463,7 @@ pub fn set_windows_game_mode(enable: bool) -> bool {
     }
 }
 
-/// Reads AC/Battery state via Win32 `GetSystemPowerStatus`.
+/// Reads AC/Battery state via cached Win32 `kernel32!GetSystemPowerStatus` (zero loader churn).
 /// Returns `(on_ac_power, battery_percent)` (`battery_percent` is `None` on desktops with no battery).
 pub fn get_ac_battery_status() -> (bool, Option<u8>) {
     #[repr(C)]
@@ -1457,27 +1476,44 @@ pub fn get_ac_battery_status() -> (bool, Option<u8>) {
         battery_full_life_time: u32,
     }
     type FnGetSystemPowerStatus = unsafe extern "system" fn(*mut SystemPowerStatus) -> i32;
+    struct CachedK32Power {
+        _lib: Library,
+        func: Option<FnGetSystemPowerStatus>,
+    }
+    unsafe impl Send for CachedK32Power {}
+    unsafe impl Sync for CachedK32Power {}
+    static K32_POWER: OnceLock<Option<CachedK32Power>> = OnceLock::new();
 
-    if let Ok(k32) = unsafe { Library::new("kernel32.dll") } {
-        if let Ok(f) = unsafe { k32.get::<FnGetSystemPowerStatus>(b"GetSystemPowerStatus\0") } {
-            let mut s = SystemPowerStatus {
-                ac_line_status: 1,
-                battery_flag: 0,
-                battery_life_percent: 255,
-                system_status_flag: 0,
-                battery_life_time: u32::MAX,
-                battery_full_life_time: u32::MAX,
+    let func = K32_POWER
+        .get_or_init(|| unsafe {
+            let lib = Library::new("kernel32.dll").ok()?;
+            let func = lib
+                .get::<FnGetSystemPowerStatus>(b"GetSystemPowerStatus\0")
+                .ok()
+                .map(|f| *f);
+            Some(CachedK32Power { _lib: lib, func })
+        })
+        .as_ref()
+        .and_then(|c| c.func);
+
+    if let Some(f) = func {
+        let mut s = SystemPowerStatus {
+            ac_line_status: 1,
+            battery_flag: 0,
+            battery_life_percent: 255,
+            system_status_flag: 0,
+            battery_life_time: u32::MAX,
+            battery_full_life_time: u32::MAX,
+        };
+        if unsafe { f(&mut s) } != 0 {
+            let on_ac = s.ac_line_status != 0;
+            let no_battery = (s.battery_flag & 128) != 0 || s.battery_life_percent > 100;
+            let pct = if no_battery {
+                None
+            } else {
+                Some(s.battery_life_percent)
             };
-            if unsafe { f(&mut s) } != 0 {
-                let on_ac = s.ac_line_status != 0;
-                let no_battery = (s.battery_flag & 128) != 0 || s.battery_life_percent > 100;
-                let pct = if no_battery {
-                    None
-                } else {
-                    Some(s.battery_life_percent)
-                };
-                return (on_ac, pct);
-            }
+            return (on_ac, pct);
         }
     }
     (true, None)

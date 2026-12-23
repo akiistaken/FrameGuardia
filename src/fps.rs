@@ -12,10 +12,11 @@ use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS};
 use windows_sys::Win32::System::Diagnostics::Etw::{
     CloseTrace, ControlTraceW, EnableTraceEx2, OpenTraceW, ProcessTrace, StartTraceW,
     CONTROLTRACE_HANDLE, ENABLE_TRACE_PARAMETERS, ENABLE_TRACE_PARAMETERS_VERSION_2,
-    EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_FILTER_DESCRIPTOR, EVENT_FILTER_TYPE_PID,
-    EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES,
-    EVENT_TRACE_REAL_TIME_MODE, PROCESSTRACE_HANDLE, PROCESS_TRACE_MODE_EVENT_RECORD,
-    PROCESS_TRACE_MODE_REAL_TIME, TRACE_LEVEL_INFORMATION, WNODE_FLAG_TRACED_GUID,
+    EVENT_CONTROL_CODE_DISABLE_PROVIDER, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+    EVENT_FILTER_DESCRIPTOR, EVENT_FILTER_TYPE_PID, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP,
+    EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, PROCESSTRACE_HANDLE,
+    PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, TRACE_LEVEL_INFORMATION,
+    WNODE_FLAG_TRACED_GUID,
 };
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
@@ -402,10 +403,10 @@ impl FrameState {
         // Chronological frametime sparkline (oldest -> newest, up to SPARKLINE_LEN samples)
         let mut recent_frametimes_ms = [0.0f32; SPARKLINE_LEN];
         let spark_n = self.count.min(SPARKLINE_LEN);
-        for i in 0..spark_n {
+        for (i, dst) in recent_frametimes_ms.iter_mut().take(spark_n).enumerate() {
             let offset = spark_n - 1 - i;
             let slot = (self.idx + RING_CAP - 1 - offset) % RING_CAP;
-            recent_frametimes_ms[i] = (self.ft_us[slot] as f32 / 1000.0).clamp(0.2, 200.0);
+            *dst = (self.ft_us[slot] as f32 / 1000.0).clamp(0.2, 200.0);
         }
 
         // Render Latency (smoothed Present_Start -> Present_Stop + half-frame pacing queue)
@@ -869,8 +870,23 @@ fn enable_provider_with_optional_pid(
     provider: &GUID,
     keywords: u64,
     pid: u32,
+    clear_prior_filter: bool,
 ) -> u32 {
     unsafe {
+        // When clearing or changing an existing kernel PID filter on a live session,
+        // disable the provider first so Windows ETW never retains a stale dead-PID filter.
+        if clear_prior_filter {
+            let _ = EnableTraceEx2(
+                session,
+                provider,
+                EVENT_CONTROL_CODE_DISABLE_PROVIDER,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null(),
+            );
+        }
         if pid != 0 {
             let pid_val = pid;
             let mut filter = EVENT_FILTER_DESCRIPTOR {
@@ -905,7 +921,33 @@ fn enable_provider_with_optional_pid(
                 return ERROR_SUCCESS;
             }
         }
-        // Fallback / global foreground mode (pid == 0): unfiltered with user-mode PID guard
+        // Fallback / global foreground mode (pid == 0): explicitly unfiltered
+        let empty_params = ENABLE_TRACE_PARAMETERS {
+            Version: ENABLE_TRACE_PARAMETERS_VERSION_2,
+            EnableProperty: 0,
+            ControlFlags: 0,
+            SourceId: GUID {
+                data1: 0,
+                data2: 0,
+                data3: 0,
+                data4: [0; 8],
+            },
+            EnableFilterDesc: std::ptr::null_mut(),
+            FilterDescCount: 0,
+        };
+        let rc = EnableTraceEx2(
+            session,
+            provider,
+            EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+            TRACE_LEVEL_INFORMATION as u8,
+            keywords,
+            0,
+            0,
+            &empty_params,
+        );
+        if rc == ERROR_SUCCESS {
+            return ERROR_SUCCESS;
+        }
         EnableTraceEx2(
             session,
             provider,
@@ -920,18 +962,39 @@ fn enable_provider_with_optional_pid(
 }
 
 fn apply_etw_providers(session: CONTROLTRACE_HANDLE, pid: u32) -> Result<(), String> {
+    let prev = FILTERED_PID.load(Ordering::Relaxed);
+    let clear_prior = prev != u32::MAX && prev != 0 && prev != pid;
+
     // 1. Primary: Microsoft-Windows-DXGI Events keyword (0x2) -> Present (42/43) & MPO (55/56)
-    let en_dxgi = enable_provider_with_optional_pid(session, &DXGI_PROVIDER_GUID, DXGI_KEYWORD_EVENTS, pid);
+    let en_dxgi = enable_provider_with_optional_pid(
+        session,
+        &DXGI_PROVIDER_GUID,
+        DXGI_KEYWORD_EVENTS,
+        pid,
+        clear_prior,
+    );
     if en_dxgi != ERROR_SUCCESS {
         return Err(format!("EnableTraceEx2(DXGI) failed (Win32 error {en_dxgi})"));
     }
 
     // 2. Best-effort: Microsoft-Windows-D3D9 Events keyword (0x2) -> Present (1/2)
-    let _ = enable_provider_with_optional_pid(session, &D3D9_PROVIDER_GUID, D3D9_KEYWORD_EVENTS, pid);
+    let _ = enable_provider_with_optional_pid(
+        session,
+        &D3D9_PROVIDER_GUID,
+        D3D9_KEYWORD_EVENTS,
+        pid,
+        clear_prior,
+    );
 
     // 3. Best-effort fallback & PresentMode: Microsoft-Windows-DxgKrnl Present keyword (0x0800_0000)
     // Kernel PID filtering drops all non-game DWM/browser presentation noise before reaching our thread.
-    let _ = enable_provider_with_optional_pid(session, &DXGKRNL_PROVIDER_GUID, DXGKRNL_KEYWORD_PRESENT, pid);
+    let _ = enable_provider_with_optional_pid(
+        session,
+        &DXGKRNL_PROVIDER_GUID,
+        DXGKRNL_KEYWORD_PRESENT,
+        pid,
+        clear_prior,
+    );
 
     FILTERED_PID.store(pid, Ordering::Relaxed);
     Ok(())

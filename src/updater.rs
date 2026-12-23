@@ -810,7 +810,7 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
 }
 
 fn parse_semver(s: &str) -> Option<(u32, u32, u32, Option<String>)> {
-    let clean = s.trim().trim_start_matches(|c| c == 'v' || c == 'V');
+    let clean = s.trim().trim_start_matches(['v', 'V']);
     let (core, pre) = match clean.split_once('-') {
         Some((a, b)) => (a, Some(b.to_ascii_lowercase())),
         None => (clean, None),

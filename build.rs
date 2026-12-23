@@ -1,5 +1,5 @@
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
@@ -17,7 +17,7 @@ fn main() {
     compile_res(&assets, "setup.rc", &out_dir.join("setup_res.o"), "frameguardia-setup");
 }
 
-fn compile_res(assets: &PathBuf, rc_name: &str, out_obj: &PathBuf, bin_name: &str) {
+fn compile_res(assets: &Path, rc_name: &str, out_obj: &Path, bin_name: &str) {
     let rc_path = assets.join(rc_name);
     if !rc_path.is_file() {
         return;

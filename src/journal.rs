@@ -86,7 +86,7 @@ impl SessionJournal {
 
     pub fn load_from(path: &Path) -> Option<Self> {
         let raw = fs::read_to_string(path).ok()?;
-        serde_json::from_str::<SessionJournal>(&raw).ok()
+        serde_json::from_str::<SessionJournal>(raw.trim_start_matches('\u{FEFF}')).ok()
     }
 
     pub fn clear_at(path: &Path) {
