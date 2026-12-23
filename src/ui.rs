@@ -302,7 +302,9 @@ impl DashboardWindow {
 
         let ptr = Box::into_raw(state);
         let class_w = to_wide(DASH_CLASS);
-        let title_w = to_wide("FrameGuardia v1.1.0 — Universal Thermal & Bottleneck Controller");
+        let title_w = to_wide(&format!(
+            "FrameGuardia v{CURRENT_VERSION} — Universal Thermal & Bottleneck Controller"
+        ));
 
         let hwnd = unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
@@ -557,18 +559,19 @@ impl DashboardWindow {
             theme::TEXT_PRIMARY,
             Align::Left,
         );
-        // Version pill
-        let pill = Rect::new(152, 18, 52, 20);
+        // Version pill (dynamically derived from Cargo.toml so it never goes stale)
+        let ver_badge = format!("v{CURRENT_VERSION}");
+        let pill = Rect::new(148, 18, 56, 20);
         surf.fill_rounded_rect(
             pill,
             10.0,
             theme::EMERALD.with_alpha(30),
             Some(theme::EMERALD.with_alpha(90)),
         );
-        surf.fill_circle(161.0, 28.0, 3.0, dot_c);
+        surf.fill_circle(156.0, 28.0, 3.0, dot_c);
         surf.draw_text(
-            "v0.3",
-            Rect::new(167, 18, 34, 20),
+            &ver_badge,
+            Rect::new(162, 18, 40, 20),
             self.fonts.sans_11_bold,
             theme::EMERALD_BRIGHT,
             Align::Left,
@@ -817,15 +820,16 @@ impl DashboardWindow {
         surf.fill_rect(Rect::new(x, 53, w, 1), theme::BORDER);
         self.push_hit(Rect::new(x, 0, w - 80, 54), Action::DragWindow, false);
 
-        let (title, tag) = match self.active_tab {
-            Tab::Overview => ("Overview", "v1.1.0 · RUST"),
-            Tab::Sessions => ("Sessions & A/B Compare", "v1.1.0 · BENCHMARK"),
-            Tab::Games => ("Game Profiles", "v1.1.0 · PROFILES"),
-            Tab::Hogs => ("Background CPU Hogs", "v1.1.0 · PRIORITY GUARD"),
-            Tab::Overlay => ("Performance Overlay", "v1.1.0 · HUD & CROSSHAIR"),
-            Tab::Automation => ("Automation, Cores & Health", "v1.1.0 · ENGINE"),
-            Tab::Settings => ("Settings & Updates", "v1.1.0 · SYSTEM"),
+        let (title, sub_tag) = match self.active_tab {
+            Tab::Overview => ("Overview", "RUST"),
+            Tab::Sessions => ("Sessions & A/B Compare", "BENCHMARK"),
+            Tab::Games => ("Game Profiles", "PROFILES"),
+            Tab::Hogs => ("Background CPU Hogs", "PRIORITY GUARD"),
+            Tab::Overlay => ("Performance Overlay", "HUD & CROSSHAIR"),
+            Tab::Automation => ("Automation, Cores & Health", "ENGINE"),
+            Tab::Settings => ("Settings & Updates", "SYSTEM"),
         };
+        let tag = format!("v{CURRENT_VERSION} · {sub_tag}");
 
         surf.draw_text(
             title,
@@ -836,7 +840,7 @@ impl DashboardWindow {
         );
         let tw = surf.measure_text(title, self.fonts.sans_17_bold).0;
         surf.draw_text(
-            tag,
+            &tag,
             Rect::new(x + 28 + tw, 17, 230, 22),
             self.fonts.sans_11_bold,
             theme::TEXT_MUTED,

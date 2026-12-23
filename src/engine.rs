@@ -133,7 +133,8 @@ impl FrameGuardiaEngine {
         engine.log(
             "info",
             format!(
-                "FrameGuardia v1.1.0 ready ({} mode · {}) · {} profiles",
+                "FrameGuardia v{} ready ({} mode · {}) · {} profiles",
+                env!("CARGO_PKG_VERSION"),
                 if engine.monitor.hw.is_elevated { "Admin" } else { "Standard" },
                 engine.booster.topology_label(),
                 engine.config.games.len()

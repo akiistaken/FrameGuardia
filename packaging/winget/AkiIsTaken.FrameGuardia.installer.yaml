@@ -7,7 +7,7 @@ Commands:
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/akiistaken/FrameGuardia/releases/download/v1.1.0/FrameGuardia-Portable-1.1.0.zip
-    InstallerSha256: 9F0E7FA1037D4FC114CF61EFAF1B343C18FB4801EDA99C9CC91396D7D3C199E7
+    InstallerSha256: 326DAAA3BCC95B2F33CAF7D9DA359005FE137CC8890E94C86CDF3E77C71B092E
     NestedInstallerType: portable
     NestedInstallerFiles:
       - RelativeFilePath: frameguardia.exe

@@ -56,7 +56,7 @@ impl NativeTray {
             last_tooltip: String::new(),
             added: false,
         };
-        tray.add("FrameGuardia v1.1.0 — Standby");
+        tray.add(&format!("FrameGuardia v{} — Standby", env!("CARGO_PKG_VERSION")));
         tray
     }
 

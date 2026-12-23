@@ -6,7 +6,7 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/akiistaken/FrameGuardia/releases/download/v1.1.0/FrameGuardia-Portable-1.1.0.zip",
-            "hash": "9f0e7fa1037d4fc114cf61efaf1b343c18fb4801eda99c9cc91396d7d3c199e7"
+            "hash": "326daaa3bcc95b2f33caf7d9da359005fe137cc8890e94c86cdf3e77c71b092e"
         }
     },
     "bin": "frameguardia.exe",
