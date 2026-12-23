@@ -1,11 +1,11 @@
-1 ICON "frameguard.ico"
+1 ICON "frameguardia.ico"
 1 24 "setup.manifest"
 
 1 VERSIONINFO
-FILEVERSION     0,2,0,0
-PRODUCTVERSION  0,2,0,0
+FILEVERSION     0,3,0,0
+PRODUCTVERSION  0,3,0,0
 FILEFLAGSMASK   0x3fL
-FILEFLAGS       0x0L
+FILEFLAGS       0x2L
 FILEOS          0x40004L
 FILETYPE        0x1L
 FILESUBTYPE     0x0L
@@ -14,13 +14,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName",      "FrameGuard"
-            VALUE "FileDescription",  "FrameGuard v0.2.0 Setup & Uninstaller"
-            VALUE "FileVersion",      "0.2.0"
-            VALUE "InternalName",     "FrameGuard-Setup-0.2.0.exe"
-            VALUE "OriginalFilename", "FrameGuard-Setup-0.2.0.exe"
-            VALUE "ProductName",      "FrameGuard"
-            VALUE "ProductVersion",   "v0.2.0"
+            VALUE "CompanyName",      "FrameGuardia"
+            VALUE "FileDescription",  "FrameGuardia v0.3.0 (Beta) Setup & Uninstaller"
+            VALUE "FileVersion",      "0.3.0-beta"
+            VALUE "InternalName",     "FrameGuardia-Setup-0.3.0-beta.exe"
+            VALUE "OriginalFilename", "FrameGuardia-Setup-0.3.0-beta.exe"
+            VALUE "ProductName",      "FrameGuardia"
+            VALUE "ProductVersion",   "v0.3.0 (Beta)"
         END
     END
     BLOCK "VarFileInfo"

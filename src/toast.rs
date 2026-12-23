@@ -1,4 +1,4 @@
-//! Animated Native Win32 Neo's Noir Optimization Toast.
+//! Animated Native Win32 FrameGuardia Optimization Toast.
 //! Smooth cubic-eased slide-in + fade-in, animated emerald countdown progress sweep,
 //! smooth slide-out + fade-out, and complete HWND/buffer teardown on dismiss (0 KB idle RAM).
 
@@ -21,7 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-const TOAST_CLASS: &str = "FrameGuard_AnimToast_v2";
+const TOAST_CLASS: &str = "FrameGuardia_AnimToast_v2";
 const TIMER_ANIM: usize = 1;
 const FRAME_MS: u32 = 25; // ~40 FPS during brief 4.2s toast lifetime
 const TOAST_W: i32 = 360;
@@ -79,7 +79,7 @@ impl ToastManager {
         let ptr = Box::into_raw(anim);
 
         let class_w = to_wide(TOAST_CLASS);
-        let title_w = to_wide("FrameGuard Notification");
+        let title_w = to_wide("FrameGuardia Notification");
 
         unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
@@ -273,7 +273,7 @@ fn build_toast_surface(payload: &ToastPayload, accent: Color) -> Option<Surface>
     let f_sub = make_font("Segoe UI", -11, 400, false);
 
     surf.draw_text_layered(
-        "FRAMEGUARD · OPTIMIZING",
+        "FRAMEGUARDIA · OPTIMIZING",
         Rect::new(58, 12, TOAST_W - 70, 16),
         f_tag,
         accent,

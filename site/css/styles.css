@@ -1,6 +1,6 @@
 /* ==========================================================================
-   FrameGuard — Neo's Noir Web Design System
-   Matched 1:1 with src/theme.rs & ui/styles.css
+   FrameGuardia — Obsidian Web Design System
+   Matched 1:1 with src/theme.rs
    ========================================================================== */
 
 :root {
@@ -1715,6 +1715,13 @@ kbd {
   justify-content: space-between;
   gap: 12px;
   font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.footer-disclaimer {
+  margin-top: 14px;
+  font-size: 0.78rem;
+  line-height: 1.55;
   color: var(--text-muted);
 }
 

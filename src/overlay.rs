@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-const OVERLAY_CLASS: &str = "FrameGuard_Overlay_v1";
+const OVERLAY_CLASS: &str = "FrameGuardia_Overlay_v1";
 static REGISTER_ONCE: Once = Once::new();
 static DRAG_UNLOCKED: AtomicBool = AtomicBool::new(false);
 static DRAG_MOVED: AtomicBool = AtomicBool::new(false);
@@ -165,7 +165,7 @@ impl PerformanceOverlay {
 
     fn create_window(&mut self) {
         let class_w = to_wide(OVERLAY_CLASS);
-        let title_w = to_wide("FrameGuard Overlay");
+        let title_w = to_wide("FrameGuardia Overlay");
         let mut ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
         if !self.drag_unlocked {
             ex |= WS_EX_TRANSPARENT;

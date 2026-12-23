@@ -56,7 +56,7 @@ impl NativeTray {
             last_tooltip: String::new(),
             added: false,
         };
-        tray.add("FrameGuard v0.2.0 — Standby");
+        tray.add("FrameGuardia v0.3.0 (Beta) — Standby");
         tray
     }
 
@@ -120,7 +120,7 @@ impl NativeTray {
                 return None;
             }
 
-            append_item(menu, MENU_OPEN, "Open FrameGuard Dashboard");
+            append_item(menu, MENU_OPEN, "Open FrameGuardia Dashboard");
             SetMenuDefaultItem(menu, MENU_OPEN, 0);
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
 
@@ -160,7 +160,7 @@ impl NativeTray {
             append_item(menu, MENU_PURGE_RAM, "Purge Standby RAM Now");
             append_item(menu, MENU_CLEAN_TEMP, "Clean Temp & %TEMP% Now");
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-            append_item(menu, MENU_EXIT, "Exit FrameGuard (Restore Normal)");
+            append_item(menu, MENU_EXIT, "Exit FrameGuardia (Restore Normal)");
 
             let mut pt = POINT { x: 0, y: 0 };
             GetCursorPos(&mut pt);
@@ -227,7 +227,7 @@ fn write_wide_slice(dst: &mut [u16], s: &str) {
     }
 }
 
-/// Loads the embedded multi-resolution FrameGuard Concept 2 app icon (resource ID 1),
+/// Loads the embedded multi-resolution FrameGuardia app icon (resource ID 1),
 /// falling back to the tiled software-rendered Silicon Frame-Lock HICON.
 pub fn load_app_icon(size: i32) -> HICON {
     unsafe {
@@ -247,7 +247,7 @@ pub fn load_app_icon(size: i32) -> HICON {
     create_logo_hicon(size.max(16), theme::EMERALD_BRIGHT, true, size <= 24)
 }
 
-/// Renders a crisp 32x32 anti-aliased FrameGuard Silicon Frame-Lock badge HICON
+/// Renders a crisp 32x32 anti-aliased FrameGuardia Silicon Frame-Lock badge HICON
 /// tinted to the live system state (Cyan Standby / Emerald Active Cool / Amber Thermal Guard).
 pub fn create_badge_icon(state: TrayVisualState) -> HICON {
     let accent = match state {

@@ -56,7 +56,7 @@ fn default_hotkey() -> String {
 fn default_ping_host() -> String {
     "1.1.1.1".into()
 }
-fn default_probalance_thresh() -> u32 {
+fn default_spike_guard_thresh() -> u32 {
     6
 }
 fn default_xhair_mode() -> CrosshairMode {
@@ -433,9 +433,9 @@ pub struct AppConfig {
     pub auto_boost_game_priority: bool,
     /// Dynamic Spike Guard: restrain any background process spiking CPU during play
     #[serde(default = "default_true")]
-    pub probalance_enabled: bool,
-    #[serde(default = "default_probalance_thresh")]
-    pub probalance_cpu_threshold: u32,
+    pub spike_guard_enabled: bool,
+    #[serde(default = "default_spike_guard_thresh")]
+    pub spike_guard_cpu_threshold: u32,
     /// Windows 11 EcoQoS + Low I/O Priority for background hogs (E-core steering)
     #[serde(default = "default_true")]
     pub eco_qos_background: bool,
@@ -451,7 +451,7 @@ pub struct AppConfig {
     /// Windows IFEO High-Priority registry profile for anti-cheat protected exes
     #[serde(default = "default_true")]
     pub ifeo_high_priority: bool,
-    /// Automatically check GitHub Releases for new FrameGuard versions on startup
+    /// Automatically check GitHub Releases for new FrameGuardia versions on startup
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
     /// Automatically detect ANY game running from Steam/Epic/Riot/Xbox/GOG/Ubisoft/EA/FiveM folders
@@ -470,7 +470,7 @@ pub struct AppConfig {
 impl AppConfig {
     pub fn config_path() -> PathBuf {
         let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
-        PathBuf::from(base).join("FrameGuard").join("config.json")
+        PathBuf::from(base).join("FrameGuardia").join("config.json")
     }
 
     pub fn load() -> Self {
@@ -478,6 +478,16 @@ impl AppConfig {
         if let Ok(raw) = fs::read_to_string(&path) {
             if let Ok(cfg) = serde_json::from_str::<AppConfig>(&raw) {
                 return cfg;
+            }
+        }
+        // Seamless one-time migration from legacy %LOCALAPPDATA%\FrameGuard\config.json
+        if let Ok(base) = std::env::var("LOCALAPPDATA") {
+            let legacy = PathBuf::from(base).join("FrameGuard").join("config.json");
+            if let Ok(raw) = fs::read_to_string(&legacy) {
+                if let Ok(cfg) = serde_json::from_str::<AppConfig>(&raw) {
+                    let _ = cfg.save();
+                    return cfg;
+                }
             }
         }
         let cfg = Self::default();
@@ -576,8 +586,8 @@ impl Default for AppConfig {
             auto_clean_temp: true,
             show_optimization_toast: true,
             auto_boost_game_priority: true,
-            probalance_enabled: true,
-            probalance_cpu_threshold: default_probalance_thresh(),
+            spike_guard_enabled: true,
+            spike_guard_cpu_threshold: default_spike_guard_thresh(),
             eco_qos_background: true,
             pcore_scheduling: true,
             pcore_pin_game: true,
@@ -597,9 +607,6 @@ impl Default for AppConfig {
                 "steamwebhelper.exe".into(),
                 "SearchIndexer.exe".into(),
                 "SearchHost.exe".into(),
-                "PhoneBox.exe".into(),
-                "PhoneBoxGamesTab.exe".into(),
-                "rustyfiles.exe".into(),
                 "msedge.exe".into(),
                 "msedgewebview2.exe".into(),
                 "chrome.exe".into(),

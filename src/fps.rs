@@ -30,7 +30,7 @@ const DXGI_PRESENT_STOP: u16 = 43;
 const DXGI_PRESENT_MPO_START: u16 = 55;
 const DXGI_PRESENT_MPO_STOP: u16 = 56;
 
-const SESSION_NAME: &str = "FrameGuard_DXGI_FPS";
+const SESSION_NAME: &str = "FrameGuardia_DXGI_FPS";
 const RING_CAP: usize = 180;
 
 #[derive(Debug, Clone, Copy, Default)]

@@ -69,7 +69,7 @@ pub enum Align {
     Right,
 }
 
-/// Cached pool of lightweight Win32 GDI fonts for the main Neo's Noir dashboard.
+/// Cached pool of lightweight Win32 GDI fonts for the FrameGuardia dashboard.
 pub struct FontSet {
     pub sans_11: HFONT,
     pub sans_11_bold: HFONT,
@@ -673,8 +673,8 @@ impl Surface {
         }
     }
 
-    /// 270-degree Neo's Noir Circular Arc Gauge with smooth anti-aliased rounded endcaps.
-    /// `start_deg = 135.0`, `sweep_deg = 270.0` (standard Neo's Noir orientation: gap at bottom).
+    /// 270-degree Circular Arc Gauge with smooth anti-aliased rounded endcaps.
+    /// `start_deg = 135.0`, `sweep_deg = 270.0` (gap at bottom).
     pub fn draw_arc_gauge(
         &mut self,
         cx: f32,
@@ -837,7 +837,7 @@ impl Surface {
         }
     }
 
-    /// Neo's Noir dotted/dashed cubic Bezier wave motif (Hero card & Hogs summary)
+    /// Dotted/dashed cubic Bezier wave accent (Hero card & Hogs summary)
     pub fn draw_dashed_wave(
         &mut self,
         p0: (f32, f32),
@@ -934,7 +934,7 @@ impl Surface {
         }
     }
 
-    /// Fast one-shot darkened backdrop for modal overlay (simulates Neo's Noir backdrop blur)
+    /// Fast one-shot darkened backdrop for modal overlay (softened backdrop dim)
     pub fn dim_and_soften(&mut self, alpha: u8) {
         let w = self.width as usize;
         let h = self.height as usize;
@@ -1164,7 +1164,7 @@ fn sd_box_corner(dx: f32, dy: f32, rad: f32) -> f32 {
     (qx * qx + qy * qy).sqrt() + dx.max(dy).min(0.0) - rad
 }
 
-/// Renders the FrameGuard Concept 2 "Silicon Frame-Lock Monogram" into a `size x size`
+/// Renders the FrameGuardia "Silicon Frame-Lock Monogram" into a `size x size`
 /// non-premultiplied BGRA pixel buffer with 4x4 supersampling.
 pub fn render_brand_logo_bgra(
     size: i32,

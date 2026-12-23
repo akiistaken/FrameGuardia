@@ -18,7 +18,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-const XHAIR_CLASS: &str = "FrameGuard_Crosshair_v1";
+const XHAIR_CLASS: &str = "FrameGuardia_Crosshair_v1";
 const CANVAS_SIZE: i32 = 144;
 static REGISTER_ONCE: Once = Once::new();
 
@@ -99,7 +99,7 @@ impl CrosshairOverlay {
         ensure_registered();
         if self.hwnd.is_null() {
             let class_w = to_wide(XHAIR_CLASS);
-            let title_w = to_wide("FrameGuard Crosshair");
+            let title_w = to_wide("FrameGuardia Crosshair");
             unsafe {
                 let hinst = GetModuleHandleW(std::ptr::null());
                 let hwnd = CreateWindowExW(

@@ -4,26 +4,26 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-  <title>Anti-Cheat Safety — How FrameGuard Works Without DLL Injection</title>
-  <meta name="description" content="Technical breakdown of why FrameGuard is 100% safe for Riot Vanguard, VAC, Easy Anti-Cheat, BattlEye, and Ricochet: zero DLL injection, zero game memory access, pure Windows ETW DXGI telemetry." />
+  <title>Anti-Cheat Safety — How FrameGuardia Works Without DLL Injection</title>
+  <meta name="description" content="Technical breakdown of FrameGuardia's zero-injection architecture for games protected by Riot Vanguard, VAC, Easy Anti-Cheat, BattlEye, and Ricochet: no DLL injection, no game memory access, pure Windows ETW DXGI telemetry." />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="https://akiistaken.github.io/FrameGuard/anti-cheat-safety/" />
   <meta name="theme-color" content="#0B0C0E" />
 
   <meta property="og:type" content="article" />
-  <meta property="og:site_name" content="FrameGuard" />
+  <meta property="og:site_name" content="FrameGuardia" />
   <meta property="og:title" content="Anti-Cheat Safety — Zero-Injection ETW Telemetry &amp; External Overlays" />
-  <meta property="og:description" content="How FrameGuard measures FPS, 1% Lows, and latency and optimizes thermals without DLL injection, Present hooks, memory reads, or custom kernel drivers." />
+  <meta property="og:description" content="How FrameGuardia measures FPS, 1% Lows, and latency and optimizes thermals without DLL injection, Present hooks, memory reads, or custom kernel drivers." />
   <meta property="og:url" content="https://akiistaken.github.io/FrameGuard/anti-cheat-safety/" />
   <meta property="og:image" content="https://akiistaken.github.io/FrameGuard/assets/og-card.png" />
 
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="FrameGuard Anti-Cheat Safety Architecture" />
+  <meta name="twitter:title" content="FrameGuardia Anti-Cheat Safety Architecture" />
   <meta name="twitter:description" content="Pure Windows ETW DXGI FPS overlay, external WS_EX_LAYERED crosshair, powrprof CPU ceilings, and EcoQoS — zero game hooks." />
   <meta name="twitter:image" content="https://akiistaken.github.io/FrameGuard/assets/og-card.png" />
 
   <link rel="icon" href="../favicon.ico" sizes="any" />
-  <link rel="icon" href="../assets/frameguard-logo.svg" type="image/svg+xml" />
+  <link rel="icon" href="../assets/frameguardia-logo.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png" />
   <link rel="manifest" href="../site.webmanifest" />
 
@@ -59,18 +59,18 @@
         "mainEntity": [
           {
             "@type": "Question",
-            "name": "Can FrameGuard's FPS overlay get me banned in VALORANT or CS2?",
+            "name": "How does FrameGuardia's FPS overlay avoid triggering anti-cheat hooks in VALORANT or CS2?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. Unlike RivaTuner/RTSS or hooked overlays that inject a DLL into the game process to intercept DirectX Present calls, FrameGuard subscribes to the official Windows Microsoft-Windows-DXGI ETW kernel trace provider and draws its HUD on a separate click-through Win32 window."
+              "text": "Unlike traditional hooked overlays that inject a DLL into the game process to intercept DirectX Present calls, FrameGuardia subscribes to the official Windows Microsoft-Windows-DXGI ETW kernel trace provider and draws its HUD on a separate click-through Win32 window. Anti-cheat policies are controlled by game publishers, so always check each game's Terms of Service before enabling external overlays or crosshairs."
             }
           },
           {
             "@type": "Question",
-            "name": "How does FrameGuard elevate priority for anti-cheat-protected games?",
+            "name": "How does FrameGuardia elevate priority for anti-cheat-protected games?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Protected anti-cheat games block external calls to SetPriorityClass from running tools. FrameGuard supports standard Windows Image File Execution Options (IFEO) PerfOptions registry profiles, which let Windows itself assign High CPU priority cleanly at process creation time without touching the running game."
+              "text": "Protected anti-cheat games block external calls to SetPriorityClass from running tools. FrameGuardia supports standard Windows Image File Execution Options (IFEO) PerfOptions registry profiles, which let Windows itself assign High CPU priority cleanly at process creation time without touching the running game."
             }
           }
         ]
@@ -84,9 +84,9 @@
 
   <header class="site-header">
     <div class="container header-inner">
-      <a class="brand-link" href="../" aria-label="FrameGuard Home">
-        <img class="brand-mark" src="../assets/frameguard-logo.svg" alt="" width="32" height="32" />
-        <span>FrameGuard</span>
+      <a class="brand-link" href="../" aria-label="FrameGuardia Home">
+        <img class="brand-mark" src="../assets/frameguardia-logo.svg" alt="" width="32" height="32" />
+        <span>FrameGuardia</span>
       </a>
 
       <nav aria-label="Primary">
@@ -133,7 +133,7 @@
 
         <h1>Zero DLL injection. Zero game hooks. Auditable Rust.</h1>
         <p class="lead">
-          Kernel anti-cheats — including Riot Vanguard, Valve VAC, Easy Anti-Cheat (EAC), BattlEye, and Ricochet — actively block or flag tools that inject into game processes or load vulnerable unsigned drivers. Here is the exact technical architecture that keeps FrameGuard completely outside the game boundary.
+          Kernel anti-cheats — including Riot Vanguard, Valve VAC, Easy Anti-Cheat (EAC), BattlEye, and Ricochet — actively block or flag tools that inject into game processes or load vulnerable unsigned drivers. Here is the exact technical architecture that keeps FrameGuardia completely outside the game boundary.
         </p>
       </div>
     </section>
@@ -146,7 +146,7 @@
               <tr>
                 <th>Subsystem</th>
                 <th>Traditional Hooked Overlays / Boosters</th>
-                <th>FrameGuard Architecture</th>
+                <th>FrameGuardia Architecture</th>
               </tr>
             </thead>
             <tbody>
@@ -193,26 +193,29 @@
           Every DirectX and Vulkan frame displayed on Windows passes through the Windows graphics kernel and Desktop Window Manager (DWM) / DXGI presentation pipeline. Windows natively emits high-precision timing events via <strong>Event Tracing for Windows (ETW)</strong> under the <code>Microsoft-Windows-DXGI</code> provider — the exact same official telemetry mechanism used by Intel PresentMon and Microsoft PIX.
         </p>
         <p>
-          In <a href="https://github.com/akiistaken/FrameGuard/blob/main/src/fps.rs" target="_blank" rel="noopener noreferrer"><code>src/fps.rs</code></a>, FrameGuard listens passively to those system-wide presentation timestamps, filters by the active foreground game PID, and computes live <strong>FPS</strong>, <strong>1% Low FPS</strong>, <strong>Frametime (ms)</strong>, and <strong>Render Latency</strong> without ever opening an invasive handle to the game or injecting a single byte of code.
+          In <a href="https://github.com/akiistaken/FrameGuard/blob/main/src/fps.rs" target="_blank" rel="noopener noreferrer"><code>src/fps.rs</code></a>, FrameGuardia listens passively to those system-wide presentation timestamps, filters by the active foreground game PID, and computes live <strong>FPS</strong>, <strong>1% Low FPS</strong>, <strong>Frametime (ms)</strong>, and <strong>Render Latency</strong> without ever opening an invasive handle to the game or injecting a single byte of code.
         </p>
 
-        <h2>Why FrameGuard installs zero custom kernel drivers</h2>
+        <h2>Why FrameGuardia installs zero custom kernel drivers</h2>
         <p>
-          Many legacy overclocking and hardware monitoring apps ship older signed kernel drivers (such as WinRing0 or ThrottleStop-style MSR drivers) to read or write CPU registers directly. Anti-cheats like Riot Vanguard frequently block vulnerable drivers at boot or prevent VALORANT from launching until they are unloaded.
+          Many legacy overclocking and hardware monitoring apps ship older signed kernel drivers (such as vulnerable ring-0 MSR drivers) to read or write CPU registers directly. Anti-cheats like Riot Vanguard frequently block vulnerable drivers at boot or prevent VALORANT from launching until they are unloaded.
         </p>
         <p>
-          FrameGuard requires <strong>no kernel driver at all</strong>. CPU frequency caps and P-Core heterogeneous scheduling policies are applied through Microsoft's built-in <code>powrprof.dll</code> Power Management APIs (<a href="https://github.com/akiistaken/FrameGuard/blob/main/src/power.rs" target="_blank" rel="noopener noreferrer"><code>src/power.rs</code></a>), while GPU metrics use official vendor NVML libraries and Windows PDH counters (<a href="https://github.com/akiistaken/FrameGuard/blob/main/src/telemetry.rs" target="_blank" rel="noopener noreferrer"><code>src/telemetry.rs</code></a>).
+          FrameGuardia requires <strong>no kernel driver at all</strong>. CPU frequency caps and P-Core heterogeneous scheduling policies are applied through Microsoft's built-in <code>powrprof.dll</code> Power Management APIs (<a href="https://github.com/akiistaken/FrameGuard/blob/main/src/power.rs" target="_blank" rel="noopener noreferrer"><code>src/power.rs</code></a>), while GPU metrics use official vendor NVML libraries and Windows PDH counters (<a href="https://github.com/akiistaken/FrameGuard/blob/main/src/telemetry.rs" target="_blank" rel="noopener noreferrer"><code>src/telemetry.rs</code></a>).
         </p>
 
         <h2>External click-through overlays (HUD &amp; Crosshair)</h2>
         <p>
           Both the Performance HUD (<code>Alt+Shift+O</code>) and the Crosshair Overlay (<code>Alt+Shift+C</code>) run as standalone user-mode Win32 windows configured with <code>WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE</code>. They never steal focus, never intercept mouse clicks, and never touch the game's DirectX or Vulkan swapchain. Because the crosshair is rendered once per settings change via GDI+, it consumes <strong>0.000% CPU</strong> during gameplay.
         </p>
+        <p>
+          <em>Note on game Terms of Service:</em> While FrameGuardia never injects into or modifies games, anti-cheat policies are solely controlled by game publishers and tournament organizers—some competitive titles restrict external crosshair overlays even when non-injecting. Both overlays are optional and disabled/configurable at any time.
+        </p>
 
         <div class="callout">
           <strong>Verify every line yourself</strong>
           <p>
-            FrameGuard is open source on GitHub. You can audit <a href="https://github.com/akiistaken/FrameGuard/blob/main/src/fps.rs" target="_blank" rel="noopener noreferrer"><code>src/fps.rs</code></a>, <a href="https://github.com/akiistaken/FrameGuard/blob/main/src/power.rs" target="_blank" rel="noopener noreferrer"><code>src/power.rs</code></a>, <a href="https://github.com/akiistaken/FrameGuard/blob/main/src/system.rs" target="_blank" rel="noopener noreferrer"><code>src/system.rs</code></a>, and <a href="https://github.com/akiistaken/FrameGuard/blob/main/src/crosshair.rs" target="_blank" rel="noopener noreferrer"><code>src/crosshair.rs</code></a> or compile the binary straight from source using Cargo.
+            FrameGuardia is open source on GitHub. You can audit <a href="https://github.com/akiistaken/FrameGuard/blob/main/src/fps.rs" target="_blank" rel="noopener noreferrer"><code>src/fps.rs</code></a>, <a href="https://github.com/akiistaken/FrameGuard/blob/main/src/power.rs" target="_blank" rel="noopener noreferrer"><code>src/power.rs</code></a>, <a href="https://github.com/akiistaken/FrameGuard/blob/main/src/system.rs" target="_blank" rel="noopener noreferrer"><code>src/system.rs</code></a>, and <a href="https://github.com/akiistaken/FrameGuard/blob/main/src/crosshair.rs" target="_blank" rel="noopener noreferrer"><code>src/crosshair.rs</code></a> or compile the binary straight from source using Cargo.
           </p>
         </div>
       </div>
@@ -223,10 +226,10 @@
         <div class="cta-band">
           <div>
             <h2>Ready for smoother frametimes without anti-cheat risk?</h2>
-            <p>Install FrameGuard in seconds or inspect the supported games directory.</p>
+            <p>Install FrameGuardia in seconds or inspect the supported games directory.</p>
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:12px;">
-            <a class="btn btn-primary" href="https://github.com/akiistaken/FrameGuard/releases/latest" data-release-download>Download FrameGuard</a>
+            <a class="btn btn-primary" href="https://github.com/akiistaken/FrameGuard/releases/latest" data-release-download>Download FrameGuardia</a>
             <a class="btn btn-secondary" href="../supported-games/">View Supported Games</a>
           </div>
         </div>
@@ -239,8 +242,8 @@
       <div class="footer-grid">
         <div class="footer-brand">
           <a class="brand-link" href="../">
-            <img class="brand-mark" src="../assets/frameguard-logo.svg" alt="" width="30" height="30" />
-            <span>FrameGuard</span>
+            <img class="brand-mark" src="../assets/frameguardia-logo.svg" alt="" width="30" height="30" />
+            <span>FrameGuardia</span>
           </a>
           <p>Universal, anti-cheat-safe Rust thermal &amp; CPU bottleneck controller for Windows 10 &amp; 11 PC gaming.</p>
         </div>
@@ -261,18 +264,21 @@
           </ul>
         </div>
         <div class="footer-col">
-          <h3>Open Source</h3>
+          <h3>Open Source &amp; Legal</h3>
           <ul>
             <li><a href="https://github.com/akiistaken/FrameGuard" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
-            <li><a href="https://github.com/akiistaken/FrameGuard/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a></li>
-            <li><a href="https://github.com/akiistaken/FrameGuard/issues" target="_blank" rel="noopener noreferrer">Issue Tracker</a></li>
+            <li><a href="https://github.com/akiistaken/FrameGuard/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></li>
+            <li><a href="../legal/">Privacy &amp; Trademarks</a></li>
           </ul>
         </div>
       </div>
       <div class="footer-bottom">
-        <span>Built with Rust &amp; native Win32 by <a href="https://github.com/akiistaken" target="_blank" rel="noopener noreferrer">akiistaken</a>.</span>
+        <span>Built with Rust &amp; native Win32 by <a href="https://github.com/akiistaken" target="_blank" rel="noopener noreferrer">akiistaken</a> · MIT License.</span>
         <span class="mono">Windows 10 / 11 (x64) · Zero Injection</span>
       </div>
+      <p class="footer-disclaimer">
+        All game titles, launcher names, anti-cheat names, and hardware brands are trademarks of their respective owners. FrameGuardia is an independent open-source project and is not affiliated with or endorsed by any listed publisher or vendor.
+      </p>
     </div>
   </footer>
 

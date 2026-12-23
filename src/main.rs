@@ -18,7 +18,7 @@ mod updater;
 
 use config::OverlayAnchor;
 use crosshair::CrosshairOverlay;
-use engine::{FrameGuardEngine, TickOutcome, ToastPayload};
+use engine::{FrameGuardiaEngine, TickOutcome, ToastPayload};
 use overlay::PerformanceOverlay;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
@@ -58,14 +58,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
 };
 
-const HOST_CLASS: &str = "FrameGuard_HostController_v2";
+const HOST_CLASS: &str = "FrameGuardia_HostController_v2";
 const WM_ENGINE_TICK: u32 = WM_APP + 1;
 const HOTKEY_OVERLAY_ID: i32 = 0x4647;
 const HOTKEY_CROSSHAIR_ID: i32 = 0x4648;
 
 struct AppController {
     host_hwnd: HWND,
-    engine: Arc<Mutex<FrameGuardEngine>>,
+    engine: Arc<Mutex<FrameGuardiaEngine>>,
     updater: Arc<UpdateManager>,
     latest_tick: Arc<Mutex<Option<TickOutcome>>>,
     pending_toast: Arc<Mutex<Option<ToastPayload>>>,
@@ -267,7 +267,7 @@ fn main() {
 
     // 2. Single-instance guard
     let _mutex = unsafe {
-        let name: Vec<u16> = "Global\\FrameGuard_SingleInstance_v1\0"
+        let name: Vec<u16> = "Global\\FrameGuardia_SingleInstance_v1\0"
             .encode_utf16()
             .collect();
         let h = CreateMutexW(std::ptr::null(), 1, name.as_ptr());
@@ -281,7 +281,7 @@ fn main() {
     let start_overlay = std::env::args().any(|a| a.eq_ignore_ascii_case("--overlay"));
     let start_crosshair = std::env::args().any(|a| a.eq_ignore_ascii_case("--crosshair"));
 
-    let engine = Arc::new(Mutex::new(FrameGuardEngine::new()));
+    let engine = Arc::new(Mutex::new(FrameGuardiaEngine::new()));
     if start_overlay || start_crosshair {
         if let Ok(mut e) = engine.lock() {
             if start_overlay {

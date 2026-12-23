@@ -58,7 +58,7 @@ const PROTECTED_EXES: &[&str] = &[
     "faceitclient.exe",
     "openwincache-svc.exe",
     "nvdisplay.container.exe",
-    "frameguard.exe",
+    "frameguardia.exe",
 ];
 
 /// Non-game helper executables inside game/launcher folders to ignore for auto-detect
@@ -125,7 +125,7 @@ struct RestrainedProc {
     orig_priority: u32,
     eco_qos_applied: bool,
     io_lowered: bool,
-    probalance_only: bool,
+    spike_guard_only: bool,
 }
 
 pub struct ProcessTamer {
@@ -186,7 +186,7 @@ impl ProcessTamer {
 
     /// Dynamic CPU Spike Guard: detects ANY non-protected background process
     /// spiking CPU >= `threshold_pct` during gameplay and restrains it with BelowNormal + EcoQoS + Low I/O.
-    pub fn probalance_sweep(
+    pub fn spike_guard_sweep(
         &mut self,
         active_game_pid: Option<u32>,
         active_game_exe: Option<&str>,
@@ -225,7 +225,7 @@ impl ProcessTamer {
                         }
                     } else if pct < (thresh * 0.35) {
                         // Release spike-restrained process once CPU spike subsides
-                        if self.restrained.get(&pid).map(|r| r.probalance_only).unwrap_or(false) {
+                        if self.restrained.get(&pid).map(|r| r.spike_guard_only).unwrap_or(false) {
                             if let Some(info) = self.restrained.remove(&pid) {
                                 restore_pid_state(pid, &info);
                             }
@@ -242,7 +242,7 @@ impl ProcessTamer {
         newly_restrained_names
     }
 
-    fn restrain_pid(&mut self, pid: u32, apply_eco_qos: bool, probalance_only: bool) -> bool {
+    fn restrain_pid(&mut self, pid: u32, apply_eco_qos: bool, spike_guard_only: bool) -> bool {
         unsafe {
             let h = OpenProcess(
                 PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION,
@@ -274,7 +274,7 @@ impl ProcessTamer {
                         orig_priority: if orig != 0 { orig } else { NORMAL_PRIORITY_CLASS },
                         eco_qos_applied: eco_ok,
                         io_lowered: io_ok,
-                        probalance_only,
+                        spike_guard_only,
                     },
                 );
                 true
@@ -915,7 +915,7 @@ pub fn purge_standby_memory(hog_list: &[String], active_game_pid: Option<u32>) -
     }
 }
 
-const TASK_NAME: &str = "FrameGuard_AutoStart";
+const TASK_NAME: &str = "FrameGuardia_AutoStart";
 
 pub fn is_autostart_enabled() -> bool {
     Command::new("schtasks")

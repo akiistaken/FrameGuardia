@@ -188,8 +188,8 @@ impl UpdateManager {
                         if newer && notify_if_available {
                             if let Ok(mut tq) = toast_q.lock() {
                                 *tq = Some(ToastPayload {
-                                    title: format!("FrameGuard {} Available", rel.tag),
-                                    subtitle: "Open Settings → Software Updates to install in-app"
+                                    title: format!("FrameGuardia {} Available", rel.tag),
+                                    subtitle: "Open Settings → Software Updates to update in-app"
                                         .to_string(),
                                     accent_emerald: true,
                                 });
@@ -254,8 +254,8 @@ impl UpdateManager {
                 let file_name = release
                     .asset_name
                     .clone()
-                    .unwrap_or_else(|| format!("FrameGuard-{}.exe", sanitize_tag(&release.tag)));
-                let dest = std::env::temp_dir().join(format!("FrameGuard-Update-{file_name}"));
+                    .unwrap_or_else(|| format!("FrameGuardia-{}.exe", sanitize_tag(&release.tag)));
+                let dest = std::env::temp_dir().join(format!("FrameGuardia-Update-{file_name}"));
 
                 let dl_res = download_file_winhttp(&url, &dest, |dl, tot| {
                     if let Ok(mut g) = st.lock() {
@@ -293,7 +293,7 @@ impl UpdateManager {
                         notify_host(hwnd_raw, false);
 
                         let launched = if release.is_installer {
-                            launch_file(&dest)
+                            launch_file(&dest, Some("--update"))
                         } else {
                             launch_portable_self_replace(&dest)
                         };
@@ -366,15 +366,20 @@ pub fn open_folder(path: &Path) {
     }
 }
 
-fn launch_file(path: &Path) -> bool {
+fn launch_file(path: &Path, args: Option<&str>) -> bool {
     let op = to_wide("open");
     let target = to_wide(&path.to_string_lossy());
+    let params_w = args.map(to_wide);
+    let params_ptr = params_w
+        .as_ref()
+        .map(|w| w.as_ptr())
+        .unwrap_or(std::ptr::null());
     let ret = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
             op.as_ptr(),
             target.as_ptr(),
-            std::ptr::null(),
+            params_ptr,
             std::ptr::null(),
             SW_SHOWNORMAL,
         )
@@ -384,7 +389,7 @@ fn launch_file(path: &Path) -> bool {
 
 fn launch_portable_self_replace(downloaded_exe: &Path) -> bool {
     let Ok(cur_exe) = std::env::current_exe() else {
-        return launch_file(downloaded_exe);
+        return launch_file(downloaded_exe, None);
     };
     let script_path = std::env::temp_dir().join("fg_apply_update.cmd");
     let script = format!(
@@ -395,7 +400,7 @@ fn launch_portable_self_replace(downloaded_exe: &Path) -> bool {
         downloaded_exe.display(),
     );
     if fs::write(&script_path, script).is_err() {
-        return launch_file(downloaded_exe);
+        return launch_file(downloaded_exe, None);
     }
     Command::new("cmd.exe")
         .args(["/C", &script_path.to_string_lossy()])
@@ -521,7 +526,7 @@ fn extract_release_summary(body: &str) -> String {
         if trimmed.len() >= 14
             && !trimmed.starts_with("http")
             && !trimmed.starts_with("```")
-            && !trimmed.to_ascii_lowercase().starts_with("frameguard v")
+            && !trimmed.to_ascii_lowercase().starts_with("frameguard")
             && !trimmed.to_ascii_lowercase().starts_with("highlights")
             && !trimmed.to_ascii_lowercase().starts_with("downloads")
         {
@@ -650,7 +655,7 @@ where
             .get(b"WinHttpCloseHandle\0")
             .map_err(|_| "WinHttpCloseHandle missing.".to_string())?;
 
-        let ua = to_wide(&format!("FrameGuard/{CURRENT_VERSION}"));
+        let ua = to_wide(&format!("FrameGuardia/{CURRENT_VERSION}"));
         let mut h_sess = f_open(
             ua.as_ptr(),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,

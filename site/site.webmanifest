@@ -1,7 +1,7 @@
 {
-  "name": "FrameGuard — Anti-Cheat-Safe Thermal & CPU Controller",
-  "short_name": "FrameGuard",
-  "description": "Universal, anti-cheat-safe Rust thermal & CPU bottleneck controller and ETW DXGI FPS overlay for Windows 10 & 11 PC gaming.",
+  "name": "FrameGuardia — Zero-Injection Thermal & CPU Controller",
+  "short_name": "FrameGuardia",
+  "description": "Universal, zero-injection Rust thermal & CPU bottleneck controller and ETW DXGI FPS overlay for Windows 10 & 11 PC gaming.",
   "start_url": "/FrameGuard/",
   "display": "standalone",
   "background_color": "#0B0C0E",
@@ -13,7 +13,7 @@
       "type": "image/png"
     },
     {
-      "src": "assets/frameguard-logo.svg",
+      "src": "assets/frameguardia-logo.svg",
       "sizes": "any",
       "type": "image/svg+xml"
     }

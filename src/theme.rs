@@ -1,4 +1,4 @@
-//! FrameGuard — IQON "Neo's Noir" Design Tokens (matched 1:1 with ui/styles.css)
+//! FrameGuardia Obsidian Design Tokens
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Color {

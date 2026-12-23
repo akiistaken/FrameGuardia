@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="0.1.0.0" processorArchitecture="amd64" name="FrameGuard.App" type="win32"/>
-  <description>FrameGuard v0.1.0 (beta) — Universal Thermal &amp; Bottleneck Controller</description>
+  <assemblyIdentity version="0.3.0.0" processorArchitecture="amd64" name="FrameGuardia.App" type="win32"/>
+  <description>FrameGuardia v0.3.0 (Beta) — Universal Thermal &amp; Bottleneck Controller</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

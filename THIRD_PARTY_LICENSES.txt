@@ -1,0 +1,95 @@
+THIRD-PARTY SOFTWARE AND FONT NOTICES
+=====================================
+
+FrameGuardia incorporates open-source Rust crates and website web fonts under
+their respective permissive licenses. The full text of each license is
+available from the upstream project or via crates.io / Google Fonts.
+
+------------------------------------------------------------------------
+RUST CRATE DEPENDENCIES (compiled into FrameGuardia binaries)
+------------------------------------------------------------------------
+
+1. serde, serde_core, serde_derive (v1.0.230)
+   License: MIT OR Apache-2.0
+   Copyright (c) Erick Tryzelaar and David Tolnay
+   https://github.com/serde-rs/serde
+
+2. serde_json (v1.0.157)
+   License: MIT OR Apache-2.0
+   Copyright (c) Erick Tryzelaar and David Tolnay
+   https://github.com/serde-rs/json
+
+3. libloading (v0.8.9)
+   License: ISC
+   Copyright (c) Simonas Kazlauskas
+   https://github.com/nagisa/rust_libloading
+
+4. windows-sys (v0.59.0), windows-targets (v0.52.6), windows-link (v0.2.1),
+   and windows_* target import crates (v0.52.6)
+   License: MIT OR Apache-2.0
+   Copyright (c) Microsoft Corporation
+   https://github.com/microsoft/windows-rs
+
+5. cfg-if (v1.0.5)
+   License: MIT OR Apache-2.0
+   Copyright (c) Alex Crichton
+   https://github.com/rust-lang/cfg-if
+
+6. itoa (v1.0.19)
+   License: MIT OR Apache-2.0
+   Copyright (c) David Tolnay
+   https://github.com/dtolnay/itoa
+
+7. memchr (v2.8.4)
+   License: Unlicense OR MIT
+   Copyright (c) Andrew Gallant
+   https://github.com/BurntSushi/memchr
+
+8. proc-macro2 (v1.0.107), quote (v1.0.47), syn (v3.0.10)
+   License: MIT OR Apache-2.0
+   Copyright (c) David Tolnay and Alex Crichton
+   https://github.com/dtolnay
+
+9. unicode-ident (v1.0.27)
+   License: (MIT OR Apache-2.0) AND Unicode-3.0
+   Copyright (c) David Tolnay / Unicode, Inc.
+   https://github.com/dtolnay/unicode-ident
+
+10. zmij (v1.0.23)
+    License: MIT
+    Copyright (c) David Tolnay
+    https://github.com/dtolnay/zmij
+
+------------------------------------------------------------------------
+WEBSITE FONTS (site/)
+------------------------------------------------------------------------
+
+- IBM Plex Sans — SIL Open Font License 1.1 (IBM Corp.)
+- JetBrains Mono — SIL Open Font License 1.1 (JetBrains s.r.o.)
+- Sora — SIL Open Font License 1.1 (Jonathan Barnbrook & Julián Moncada)
+
+------------------------------------------------------------------------
+ISC LICENSE NOTICE (libloading)
+------------------------------------------------------------------------
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+------------------------------------------------------------------------
+TRADEMARK NOTICE
+------------------------------------------------------------------------
+
+All third-party product names, game titles, launcher names, hardware names,
+and anti-cheat names referenced in FrameGuardia are trademarks or registered
+trademarks of their respective owners. FrameGuardia is an independent
+open-source project and is not affiliated with, endorsed by, or sponsored by
+any game publisher, anti-cheat vendor, or hardware/OS manufacturer.

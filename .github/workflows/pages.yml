@@ -1,4 +1,4 @@
-name: Deploy FrameGuard Website to GitHub Pages
+name: Deploy FrameGuardia Website to GitHub Pages
 
 on:
   push:

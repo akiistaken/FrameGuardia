@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#0B0C0E" />
 
   <meta property="og:type" content="article" />
-  <meta property="og:site_name" content="FrameGuard" />
+  <meta property="og:site_name" content="FrameGuardia" />
   <meta property="og:title" content="Fix CPU Thermal Throttling on Gaming Laptops Without Disabling Turbo Boost" />
   <meta property="og:description" content="How Windows Power Plan CPU MHz ceilings and dynamic GPU thermal step-down stop mid-match FPS drops and frametime stutters safely." />
   <meta property="og:url" content="https://akiistaken.github.io/FrameGuard/guides/cpu-thermal-throttling/" />
@@ -23,7 +23,7 @@
   <meta name="twitter:image" content="https://akiistaken.github.io/FrameGuard/assets/og-card.png" />
 
   <link rel="icon" href="../../favicon.ico" sizes="any" />
-  <link rel="icon" href="../../assets/frameguard-logo.svg" type="image/svg+xml" />
+  <link rel="icon" href="../../assets/frameguardia-logo.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="../../assets/apple-touch-icon.png" />
   <link rel="manifest" href="../../site.webmanifest" />
 
@@ -67,7 +67,7 @@
         },
         "publisher": {
           "@type": "Organization",
-          "name": "FrameGuard",
+          "name": "FrameGuardia",
           "logo": {
             "@type": "ImageObject",
             "url": "https://akiistaken.github.io/FrameGuard/assets/apple-touch-icon.png"
@@ -85,9 +85,9 @@
 
   <header class="site-header">
     <div class="container header-inner">
-      <a class="brand-link" href="../../" aria-label="FrameGuard Home">
-        <img class="brand-mark" src="../../assets/frameguard-logo.svg" alt="" width="32" height="32" />
-        <span>FrameGuard</span>
+      <a class="brand-link" href="../../" aria-label="FrameGuardia Home">
+        <img class="brand-mark" src="../../assets/frameguardia-logo.svg" alt="" width="32" height="32" />
+        <span>FrameGuardia</span>
       </a>
 
       <nav aria-label="Primary">
@@ -160,25 +160,25 @@
         </p>
         <ul>
           <li><strong>3400 MHz:</strong> Balanced performance cap for high-wattage desktops and large-chassis laptops.</li>
-          <li><strong>3100 MHz (FrameGuard Default):</strong> Sweet spot for most gaming laptops — eliminates extreme voltage spikes while keeping esports 1% Lows high.</li>
+          <li><strong>3100 MHz (FrameGuardia Default):</strong> Sweet spot for most gaming laptops — eliminates extreme voltage spikes while keeping esports 1% Lows high.</li>
           <li><strong>2900 MHz / 2700 MHz:</strong> Cool &amp; quiet ceilings for thin-and-light laptops or hot ambient environments.</li>
         </ul>
 
         <h2>Adding dynamic GPU Thermal Guard step-down</h2>
         <p>
-          Static caps still can't react when a GPU-heavy scene (smoke grenades, dense open-world cities, or ray-traced areas) pushes your graphics card past its safe temperature margin. FrameGuard solves this automatically with a closed-loop thermal state machine:
+          Static caps still can't react when a GPU-heavy scene (smoke grenades, dense open-world cities, or ray-traced areas) pushes your graphics card past its safe temperature margin. FrameGuardia solves this automatically with a closed-loop thermal state machine:
         </p>
         <ol>
-          <li>When a game starts, FrameGuard automatically activates the <strong>FrameGuard Cool &amp; Steady</strong> power plan and applies your global or per-game MHz ceiling.</li>
-          <li>While you play, FrameGuard continuously samples GPU temperatures via native NVML/Windows sensors.</li>
+          <li>When a game starts, FrameGuardia automatically activates the <strong>FrameGuardia Cool &amp; Steady</strong> power plan and applies your global or per-game MHz ceiling.</li>
+          <li>While you play, FrameGuardia continuously samples GPU temperatures via native NVML/Windows sensors.</li>
           <li>If your GPU crosses your hot threshold (default <code>83 °C</code>), Thermal Guard smoothly steps CPU frequency down toward your configured floor (default <code>2600 MHz</code>), shifting cooling capacity back to the GPU.</li>
-          <li>Once GPU thermals stabilize, FrameGuard steps clocks back up automatically — and restores your original Windows power plan the moment you close the game.</li>
+          <li>Once GPU thermals stabilize, FrameGuardia steps clocks back up automatically — and restores your original Windows power plan the moment you close the game.</li>
         </ol>
 
         <div class="callout">
           <strong>Zero kernel drivers &amp; zero anti-cheat conflicts</strong>
           <p>
-            Unlike undervolting utilities that require unsigned or blocked ring-0 MSR drivers (often blocked by Riot Vanguard or locked out by Intel Plundervolt BIOS mitigations), Windows Power Plan MHz ceilings work across locked Intel/AMD laptops and stay 100% compliant with every major anti-cheat. <a href="../../anti-cheat-safety/">Learn more about FrameGuard's anti-cheat safety &rarr;</a>
+            Unlike undervolting utilities that require unsigned or blocked ring-0 MSR drivers (often blocked by kernel anti-cheats or locked out by Intel Plundervolt BIOS mitigations), Windows Power Plan MHz ceilings work across locked Intel/AMD laptops without installing any kernel driver. <a href="../../anti-cheat-safety/">Learn more about FrameGuardia's zero-injection architecture &rarr;</a>
           </p>
         </div>
 
@@ -194,10 +194,10 @@
         <div class="cta-band">
           <div>
             <h2>Automate your CPU MHz ceiling &amp; GPU Thermal Guard</h2>
-            <p>Download FrameGuard free for Windows 10 &amp; 11 — under 1 MB idle RAM, zero DLL injection, 100% reversible.</p>
+            <p>Download FrameGuardia free for Windows 10 &amp; 11 — under 1 MB idle RAM, zero DLL injection, 100% reversible.</p>
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:12px;">
-            <a class="btn btn-primary" href="https://github.com/akiistaken/FrameGuard/releases/latest" data-release-download>Download FrameGuard</a>
+            <a class="btn btn-primary" href="https://github.com/akiistaken/FrameGuard/releases/latest" data-release-download>Download FrameGuardia</a>
             <a class="btn btn-secondary" href="../../">Back to Overview</a>
           </div>
         </div>
@@ -210,8 +210,8 @@
       <div class="footer-grid">
         <div class="footer-brand">
           <a class="brand-link" href="../../">
-            <img class="brand-mark" src="../../assets/frameguard-logo.svg" alt="" width="30" height="30" />
-            <span>FrameGuard</span>
+            <img class="brand-mark" src="../../assets/frameguardia-logo.svg" alt="" width="30" height="30" />
+            <span>FrameGuardia</span>
           </a>
           <p>Universal, anti-cheat-safe Rust thermal &amp; CPU bottleneck controller for Windows 10 &amp; 11 PC gaming.</p>
         </div>
@@ -232,18 +232,21 @@
           </ul>
         </div>
         <div class="footer-col">
-          <h3>Open Source</h3>
+          <h3>Open Source &amp; Legal</h3>
           <ul>
             <li><a href="https://github.com/akiistaken/FrameGuard" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
-            <li><a href="https://github.com/akiistaken/FrameGuard/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a></li>
-            <li><a href="https://github.com/akiistaken/FrameGuard/issues" target="_blank" rel="noopener noreferrer">Issue Tracker</a></li>
+            <li><a href="https://github.com/akiistaken/FrameGuard/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></li>
+            <li><a href="../../legal/">Privacy &amp; Trademarks</a></li>
           </ul>
         </div>
       </div>
       <div class="footer-bottom">
-        <span>Built with Rust &amp; native Win32 by <a href="https://github.com/akiistaken" target="_blank" rel="noopener noreferrer">akiistaken</a>.</span>
+        <span>Built with Rust &amp; native Win32 by <a href="https://github.com/akiistaken" target="_blank" rel="noopener noreferrer">akiistaken</a> · MIT License.</span>
         <span class="mono">Windows 10 / 11 (x64) · Zero Injection</span>
       </div>
+      <p class="footer-disclaimer">
+        All game titles, launcher names, anti-cheat names, and hardware brands are trademarks of their respective owners. FrameGuardia is an independent open-source project and is not affiliated with or endorsed by any listed publisher or vendor.
+      </p>
     </div>
   </footer>
 

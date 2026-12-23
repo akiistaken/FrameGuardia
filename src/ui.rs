@@ -1,4 +1,4 @@
-//! Pure Native Win32 Dashboard faithfully reproducing the IQON "Neo's Noir" theme.
+//! Pure Native Win32 Dashboard styled with the FrameGuardia Obsidian palette.
 //! Zero WebView2, zero GPU driver context — transient DIB painting + native dark EDIT controls.
 
 use crate::canvas::{Align, FontSet, Rect, Surface};
@@ -6,7 +6,7 @@ use crate::config::{
     AppConfig, CrosshairMode, CrosshairShape, OverlayAnchor, OverlayLayout, OverlayVisibility,
 };
 use crate::crosshair::{self, DecodedPng};
-use crate::engine::{format_mhz, FrameGuardEngine, ToastPayload};
+use crate::engine::{format_mhz, FrameGuardiaEngine, ToastPayload};
 use crate::system::RunningAppInfo;
 use crate::theme::{self, Color, CROSSHAIR_COLOR_PRESETS, OVERLAY_ACCENT_PRESETS};
 use crate::tray::load_app_icon;
@@ -36,7 +36,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_POPUP, WS_TABSTOP, WS_VISIBLE,
 };
 
-const DASH_CLASS: &str = "FrameGuard_Dashboard_v2";
+const DASH_CLASS: &str = "FrameGuardia_Dashboard_v2";
 static REGISTER_ONCE: Once = Once::new();
 
 pub const WM_UI_CLOSED: u32 = WM_APP + 20;
@@ -101,8 +101,8 @@ enum Action {
     // Automation & Native Core Engine settings
     ToggleAutoPower,
     ToggleAutoBoostPriority,
-    ToggleProBalance,
-    StepProBalanceThresh(i32),
+    ToggleSpikeGuard,
+    StepSpikeGuardThresh(i32),
     TogglePCoreScheduling,
     ToggleEcoQos,
     TogglePCorePin,
@@ -175,7 +175,7 @@ struct HitRegion {
 pub struct DashboardWindow {
     pub hwnd: HWND,
     pub host_hwnd: HWND,
-    engine: Arc<Mutex<FrameGuardEngine>>,
+    engine: Arc<Mutex<FrameGuardiaEngine>>,
     updater: Arc<UpdateManager>,
     fonts: FontSet,
     edit_bg_brush: HBRUSH,
@@ -213,7 +213,7 @@ pub struct DashboardWindow {
 impl DashboardWindow {
     pub fn open(
         host_hwnd: HWND,
-        engine: Arc<Mutex<FrameGuardEngine>>,
+        engine: Arc<Mutex<FrameGuardiaEngine>>,
         updater: Arc<UpdateManager>,
         pending_toast: Arc<Mutex<Option<ToastPayload>>>,
         overlay_drag_unlocked: bool,
@@ -268,7 +268,7 @@ impl DashboardWindow {
 
         let ptr = Box::into_raw(state);
         let class_w = to_wide(DASH_CLASS);
-        let title_w = to_wide("FrameGuard v0.2.0 — Universal Thermal & Bottleneck Controller");
+        let title_w = to_wide("FrameGuardia v0.3.0 (Beta) — Universal Thermal & Bottleneck Controller");
 
         let hwnd = unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
@@ -483,7 +483,7 @@ impl DashboardWindow {
             self.paint_modal(&mut surf, prev_hover_rect);
         }
 
-        // 5. Outer 1px Neo's Noir window border
+        // 5. Outer 1px FrameGuardia Obsidian window border
         surf.fill_rect(Rect::new(0, 0, self.width, 1), theme::BORDER_WINDOW);
         surf.fill_rect(Rect::new(0, self.height - 1, self.width, 1), theme::BORDER_WINDOW);
         surf.fill_rect(Rect::new(0, 0, 1, self.height), theme::BORDER_WINDOW);
@@ -497,7 +497,7 @@ impl DashboardWindow {
     fn paint_sidebar(
         &mut self,
         surf: &mut Surface,
-        eng: &FrameGuardEngine,
+        eng: &FrameGuardiaEngine,
         sb_w: i32,
         hover: Option<Rect>,
     ) {
@@ -514,26 +514,26 @@ impl DashboardWindow {
         } else {
             theme::CYAN
         };
-        surf.draw_brand_logo(Rect::new(14, 16, 24, 24), dot_c, true);
+        surf.draw_brand_logo(Rect::new(12, 16, 22, 22), dot_c, true);
         surf.draw_text(
-            "FRAMEGUARD",
-            Rect::new(43, 16, 102, 24),
-            self.fonts.sans_14_bold,
+            "FRAMEGUARDIA",
+            Rect::new(38, 16, 114, 24),
+            self.fonts.sans_13_semi,
             theme::TEXT_PRIMARY,
             Align::Left,
         );
         // Version pill
-        let pill = Rect::new(148, 18, 54, 20);
+        let pill = Rect::new(152, 18, 52, 20);
         surf.fill_rounded_rect(
             pill,
             10.0,
             theme::EMERALD.with_alpha(30),
             Some(theme::EMERALD.with_alpha(90)),
         );
-        surf.fill_circle(157.0, 28.0, 3.0, dot_c);
+        surf.fill_circle(161.0, 28.0, 3.0, dot_c);
         surf.draw_text(
-            "v0.2",
-            Rect::new(163, 18, 36, 20),
+            "v0.3",
+            Rect::new(167, 18, 34, 20),
             self.fonts.sans_11_bold,
             theme::EMERALD_BRIGHT,
             Align::Left,
@@ -771,7 +771,7 @@ impl DashboardWindow {
     fn paint_topbar(
         &mut self,
         surf: &mut Surface,
-        eng: &FrameGuardEngine,
+        eng: &FrameGuardiaEngine,
         x: i32,
         w: i32,
         hover: Option<Rect>,
@@ -782,12 +782,12 @@ impl DashboardWindow {
         self.push_hit(Rect::new(x, 0, w - 80, 54), Action::DragWindow, false);
 
         let (title, tag) = match self.active_tab {
-            Tab::Overview => ("Overview", "v0.2.0 · RUST"),
-            Tab::Games => ("Game Profiles", "v0.2.0 · PROFILES"),
-            Tab::Hogs => ("Background CPU Hogs", "v0.2.0 · PRIORITY GUARD"),
-            Tab::Overlay => ("Performance Overlay", "v0.2.0 · HUD & CROSSHAIR"),
-            Tab::Automation => ("Automation & Core Engine", "v0.2.0 · ENGINE"),
-            Tab::Settings => ("Settings & Updates", "v0.2.0 · SYSTEM"),
+            Tab::Overview => ("Overview", "v0.3.0-beta · RUST"),
+            Tab::Games => ("Game Profiles", "v0.3.0-beta · PROFILES"),
+            Tab::Hogs => ("Background CPU Hogs", "v0.3.0-beta · PRIORITY GUARD"),
+            Tab::Overlay => ("Performance Overlay", "v0.3.0-beta · HUD & CROSSHAIR"),
+            Tab::Automation => ("Automation & Core Engine", "v0.3.0-beta · ENGINE"),
+            Tab::Settings => ("Settings & Updates", "v0.3.0-beta · SYSTEM"),
         };
 
         surf.draw_text(
@@ -897,7 +897,7 @@ impl DashboardWindow {
     fn paint_overview(
         &mut self,
         surf: &mut Surface,
-        eng: &FrameGuardEngine,
+        eng: &FrameGuardiaEngine,
         area: Rect,
         hover: Option<Rect>,
     ) {
@@ -921,7 +921,7 @@ impl DashboardWindow {
             hero.w as f32 * 0.58,
             theme::VIOLET.with_alpha(26),
         );
-        // Neo's Noir dashed Bezier wave motif inside Hero card
+        // Dashed Bezier wave accent inside Hero card
         let prev_clip = surf.push_clip(hero.inset(2));
         for i in 0..6 {
             let dy = (i as f32) * 14.0;
@@ -1380,7 +1380,7 @@ impl DashboardWindow {
     fn paint_games(
         &mut self,
         surf: &mut Surface,
-        eng: &FrameGuardEngine,
+        eng: &FrameGuardiaEngine,
         area: Rect,
         hover: Option<Rect>,
     ) {
@@ -1538,7 +1538,7 @@ impl DashboardWindow {
     fn paint_hogs(
         &mut self,
         surf: &mut Surface,
-        eng: &FrameGuardEngine,
+        eng: &FrameGuardiaEngine,
         area: Rect,
         hover: Option<Rect>,
     ) {
@@ -1637,7 +1637,7 @@ impl DashboardWindow {
             cx += cw + 8;
         }
 
-        // Bottom Summary Card with Neo's Noir emerald wave
+        // Bottom Summary Card with emerald wave accent
         surf.fill_rounded_rect(sum_r, theme::RADIUS_CARD, theme::BG_CARD, Some(theme::BORDER));
         let prev_c = surf.push_clip(sum_r.inset(2));
         for i in 0..3 {
@@ -1684,7 +1684,7 @@ impl DashboardWindow {
     fn paint_overlay_tab(
         &mut self,
         surf: &mut Surface,
-        eng: &FrameGuardEngine,
+        eng: &FrameGuardiaEngine,
         area: Rect,
         hover: Option<Rect>,
     ) {
@@ -1997,7 +1997,7 @@ impl DashboardWindow {
     fn paint_crosshair_subtab(
         &mut self,
         surf: &mut Surface,
-        eng: &FrameGuardEngine,
+        eng: &FrameGuardiaEngine,
         area: Rect,
         hover: Option<Rect>,
     ) {
@@ -2334,14 +2334,14 @@ impl DashboardWindow {
     fn paint_automation(
         &mut self,
         surf: &mut Surface,
-        eng: &FrameGuardEngine,
+        eng: &FrameGuardiaEngine,
         area: Rect,
         hover: Option<Rect>,
     ) {
         let cfg = &eng.config;
 
         surf.draw_text(
-            "Native FrameGuard CPU, core & thermal automation — 100% anti-cheat safe & auto-restored on exit (scroll for more).",
+            "Native FrameGuardia CPU, core & thermal automation — zero-injection user-mode APIs & auto-restored on exit (scroll for more).",
             Rect::new(area.x, area.y + 4, area.w, 18),
             self.fonts.sans_12,
             theme::TEXT_SECONDARY,
@@ -2363,8 +2363,8 @@ impl DashboardWindow {
             (
                 "Dynamic Spike Guard CPU Restrainer",
                 "Auto-restrains any background process spiking CPU during gameplay, then releases it",
-                cfg.probalance_enabled,
-                Action::ToggleProBalance,
+                cfg.spike_guard_enabled,
+                Action::ToggleSpikeGuard,
             ),
             (
                 "Core Unparking & Hybrid P-Core Scheduling",
@@ -2424,9 +2424,9 @@ impl DashboardWindow {
                     surf,
                     Rect::new(c0.right() - 216, ry + 10, 150, 26),
                     "Spike",
-                    &format!("{}%", cfg.probalance_cpu_threshold),
-                    Action::StepProBalanceThresh(-2),
-                    Action::StepProBalanceThresh(2),
+                    &format!("{}%", cfg.spike_guard_cpu_threshold),
+                    Action::StepSpikeGuardThresh(-2),
+                    Action::StepSpikeGuardThresh(2),
                     scroll_area,
                     hover,
                 );
@@ -2517,7 +2517,7 @@ impl DashboardWindow {
     fn paint_settings(
         &mut self,
         surf: &mut Surface,
-        eng: &FrameGuardEngine,
+        eng: &FrameGuardiaEngine,
         area: Rect,
         hover: Option<Rect>,
     ) {
@@ -2560,7 +2560,7 @@ impl DashboardWindow {
             UpdatePhase::Idle => (
                 "READY",
                 theme::CYAN,
-                format!("Installed: FrameGuard v{CURRENT_VERSION}"),
+                format!("Installed: FrameGuardia v{CURRENT_VERSION}"),
                 format!("Checks github.com/{REPO_SLUG} for newer releases"),
                 REPO_RELEASES_URL.to_string(),
             ),
@@ -2592,7 +2592,7 @@ impl DashboardWindow {
                 (
                     "UPDATE AVAILABLE",
                     theme::EMERALD_BRIGHT,
-                    format!("{} is ready to install{date}{sz}", rel.title),
+                    format!("{} is ready to update{date}{sz}", rel.title),
                     rel.summary.clone(),
                     rel.html_url.clone(),
                 )
@@ -2612,9 +2612,9 @@ impl DashboardWindow {
                 (
                     "DOWNLOADING",
                     theme::EMERALD_BRIGHT,
-                    format!("Downloading FrameGuard {}...", release.tag),
+                    format!("Downloading FrameGuardia {}...", release.tag),
                     if *total > 0 {
-                        format!("{pct:.0}% · {dl_mb:.2} / {tot_mb:.2} MB — will launch installer automatically")
+                        format!("{pct:.0}% · {dl_mb:.2} / {tot_mb:.2} MB — will launch updater automatically")
                     } else {
                         format!("{dl_mb:.2} MB downloaded...")
                     },
@@ -2622,10 +2622,10 @@ impl DashboardWindow {
                 )
             }
             UpdatePhase::Launching { tag } => (
-                "INSTALLING",
+                "UPDATING",
                 theme::EMERALD_BRIGHT,
-                format!("Launching FrameGuard {tag} updater..."),
-                "Restoring normal mode and handing off to the installer".to_string(),
+                format!("Launching FrameGuardia {tag} updater..."),
+                "Restoring normal mode and handing off to the updater".to_string(),
                 REPO_RELEASES_URL.to_string(),
             ),
             UpdatePhase::Error(err) => (
@@ -2694,7 +2694,7 @@ impl DashboardWindow {
                     None,
                 );
                 surf.draw_text(
-                    "Download & Install",
+                    "Download & Update",
                     btn_pri,
                     self.fonts.sans_11_bold,
                     theme::TEXT_EMERALD_INK,
@@ -2786,7 +2786,7 @@ impl DashboardWindow {
             ),
             (
                 "Show Animated Optimization Toast on Game Start",
-                "Displays a smooth non-focus-stealing Neo's Noir notification when optimizing",
+                "Displays a smooth non-focus-stealing FrameGuardia notification when optimizing",
                 cfg.show_optimization_toast,
                 Action::ToggleShowToast,
                 Some(("Test Toast", Action::TestToast)),
@@ -2866,12 +2866,12 @@ impl DashboardWindow {
         );
         y = c2.bottom() + 12;
 
-        // Card 4: About FrameGuard & Config Folder
+        // Card 4: About FrameGuardia & Config Folder
         let c3 = Rect::new(scroll_area.x, y, scroll_area.w, 68);
         surf.fill_rounded_rect(c3, theme::RADIUS_CARD, theme::BG_CARD, Some(theme::BORDER));
         surf.draw_brand_logo(Rect::new(c3.x + 15, c3.y + 16, 36, 36), theme::EMERALD_BRIGHT, true);
         surf.draw_text(
-            &format!("FrameGuard v{CURRENT_VERSION}  ·  Native Rust & Win32"),
+            &format!("FrameGuardia v{CURRENT_VERSION}  ·  Native Rust & Win32"),
             Rect::new(c3.x + 62, c3.y + 16, c3.w - 230, 18),
             self.fonts.sans_12_semi,
             theme::TEXT_PRIMARY,
@@ -3186,17 +3186,17 @@ impl DashboardWindow {
                 }
                 self.repaint();
             }
-            Action::ToggleProBalance => {
+            Action::ToggleSpikeGuard => {
                 if let Ok(mut eng) = self.engine.lock() {
-                    eng.config.probalance_enabled = !eng.config.probalance_enabled;
+                    eng.config.spike_guard_enabled = !eng.config.spike_guard_enabled;
                     eng.save_config();
                 }
                 self.repaint();
             }
-            Action::StepProBalanceThresh(d) => {
+            Action::StepSpikeGuardThresh(d) => {
                 if let Ok(mut eng) = self.engine.lock() {
-                    eng.config.probalance_cpu_threshold =
-                        ((eng.config.probalance_cpu_threshold as i32) + d).clamp(3, 30) as u32;
+                    eng.config.spike_guard_cpu_threshold =
+                        ((eng.config.spike_guard_cpu_threshold as i32) + d).clamp(3, 30) as u32;
                     eng.save_config();
                 }
                 self.repaint();
@@ -3956,7 +3956,7 @@ fn paint_gauge_card(
     surf.fill_circle((card.x + 19) as f32, (card.y + 59) as f32, 3.0, status.1);
     surf.draw_text(status.0, Rect::new(card.x + 28, card.y + 51, info_w - 14, 16), fonts.sans_11, theme::TEXT_SECONDARY, Align::Left);
 
-    // 270-degree Neo's Noir Arc Gauge
+    // 270-degree Circular Arc Gauge
     let gcx = (card.right() - 50) as f32;
     let gcy = (card.y + 49) as f32;
     surf.draw_arc_gauge(gcx, gcy, 33.0, 6.0, arc_frac, theme::BG_TRACK, arc_col);

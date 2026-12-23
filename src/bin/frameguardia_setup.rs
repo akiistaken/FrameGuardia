@@ -20,8 +20,8 @@ use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE,
-    KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW,
+    HKEY, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows_sys::Win32::UI::HiDpi::{
@@ -38,17 +38,21 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_SETICON, WNDCLASSW, WS_POPUP, WS_VISIBLE,
 };
 
-const APP_VERSION: &str = "v0.2.0";
-const DISPLAY_NAME: &str = "FrameGuard 0.2.0";
-const DISPLAY_VERSION: &str = "0.2.0";
-const INSTALL_DIR: &str = r"C:\Program Files\FrameGuard";
-const TASK_NAME: &str = "FrameGuard_AutoStart";
+const APP_VERSION: &str = "v0.3.0 (Beta)";
+const DISPLAY_NAME: &str = "FrameGuardia 0.3.0 (Beta)";
+const DISPLAY_VERSION: &str = "0.3.0-beta";
+const INSTALL_DIR: &str = r"C:\Program Files\FrameGuardia";
+const TASK_NAME: &str = "FrameGuardia_AutoStart";
+const LEGACY_TASK_NAME: &str = "FrameGuard_AutoStart";
 const UNINSTALL_REG_KEY: &str =
-    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FrameGuard";
+    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FrameGuardia";
 
-const EMBEDDED_APP: &[u8] = include_bytes!("../../dist/frameguard.exe");
+const EMBEDDED_APP: &[u8] = include_bytes!("../../dist/frameguardia.exe");
+const EMBEDDED_LICENSE: &[u8] = include_bytes!("../../LICENSE");
+const EMBEDDED_NOTICES: &[u8] = include_bytes!("../../THIRD_PARTY_LICENSES.txt");
+const SCHEME_BALANCED_GUID: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
 
-const SETUP_CLASS: &str = "FrameGuard_Setup_v010";
+const SETUP_CLASS: &str = "FrameGuardia_Setup_v030";
 const WM_PROGRESS: u32 = WM_APP + 1;
 const WIN_W: i32 = 560;
 const WIN_H: i32 = 468;
@@ -99,6 +103,7 @@ struct SetupWindow {
     hwnd: HWND,
     fonts: FontSet,
     stage: Stage,
+    is_update: bool,
     opt_power_plan: bool,
     opt_autostart: bool,
     opt_shortcuts: bool,
@@ -110,7 +115,7 @@ struct SetupWindow {
 }
 
 impl SetupWindow {
-    fn open(uninstall_mode: bool) -> Option<HWND> {
+    fn open(uninstall_mode: bool, update_mode: bool) -> Option<HWND> {
         ensure_registered();
 
         let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
@@ -128,6 +133,7 @@ impl SetupWindow {
             hwnd: std::ptr::null_mut(),
             fonts: FontSet::new(96),
             stage: initial_stage,
+            is_update: !uninstall_mode && update_mode,
             opt_power_plan: true,
             opt_autostart: true,
             opt_shortcuts: true,
@@ -146,9 +152,11 @@ impl SetupWindow {
         let ptr = Box::into_raw(st);
         let cls = to_wide(SETUP_CLASS);
         let title = to_wide(if uninstall_mode {
-            "Uninstall FrameGuard v0.2.0"
+            "Uninstall FrameGuardia v0.3.0 (Beta)"
+        } else if update_mode {
+            "Update FrameGuardia v0.3.0 (Beta)"
         } else {
-            "FrameGuard v0.2.0 Setup"
+            "FrameGuardia v0.3.0 (Beta) Setup"
         });
 
         let hwnd = unsafe {
@@ -239,14 +247,14 @@ impl SetupWindow {
         surf.draw_brand_logo(Rect::new(16, 19, 36, 36), theme::EMERALD_BRIGHT, true);
 
         surf.draw_text(
-            "FRAMEGUARD",
-            Rect::new(62, 17, 150, 22),
+            "FRAMEGUARDIA",
+            Rect::new(62, 17, 166, 22),
             self.fonts.sans_17_bold,
             theme::TEXT_PRIMARY,
             Align::Left,
         );
         // Version badge
-        let badge = Rect::new(198, 18, 66, 20);
+        let badge = Rect::new(224, 18, 98, 20);
         surf.fill_rounded_rect(
             badge,
             10.0,
@@ -264,7 +272,10 @@ impl SetupWindow {
             Stage::UninstallReady | Stage::Uninstalling | Stage::UninstallDone => {
                 "Uninstall Wizard · Restores Windows Defaults"
             }
-            _ => "Universal Anti-Cheat-Safe Gaming Optimizer Setup",
+            _ if self.is_update => {
+                "Update Wizard · Upgrades Installed FrameGuardia (Keeps Config)"
+            }
+            _ => "Universal Zero-Injection Gaming Optimizer Setup",
         };
         surf.draw_text(
             subtitle,
@@ -304,7 +315,7 @@ impl SetupWindow {
         match self.stage {
             Stage::InstallReady => {
                 surf.draw_text(
-                    "INSTALL DESTINATION",
+                    if self.is_update { "UPDATE DESTINATION" } else { "INSTALL DESTINATION" },
                     Rect::new(body.x + 16, body.y + 14, 200, 14),
                     self.fonts.sans_11_bold,
                     theme::TEXT_MUTED,
@@ -329,7 +340,7 @@ impl SetupWindow {
                 );
 
                 surf.draw_text(
-                    "SETUP OPTIONS",
+                    if self.is_update { "UPDATE OPTIONS" } else { "SETUP OPTIONS" },
                     Rect::new(body.x + 16, body.y + 78, 200, 14),
                     self.fonts.sans_11_bold,
                     theme::TEXT_MUTED,
@@ -338,7 +349,7 @@ impl SetupWindow {
 
                 let opts: [(&str, &str, bool, BtnAction); 4] = [
                     (
-                        "Install 'FrameGuard Cool & Steady' Power Plan",
+                        "Install 'FrameGuardia Cool & Steady' Power Plan",
                         "Unparks all cores + hybrid P-core scheduling (used only during games)",
                         self.opt_power_plan,
                         BtnAction::TogglePowerPlan,
@@ -351,13 +362,21 @@ impl SetupWindow {
                     ),
                     (
                         "Create Start Menu & Desktop Shortcuts",
-                        "Adds FrameGuard to Windows Start Menu and Desktop",
+                        "Adds FrameGuardia to Windows Start Menu and Desktop",
                         self.opt_shortcuts,
                         BtnAction::ToggleShortcuts,
                     ),
                     (
-                        "Launch FrameGuard after installation",
-                        "Opens the Neo's Noir dashboard immediately when setup completes",
+                        if self.is_update {
+                            "Launch FrameGuardia after update"
+                        } else {
+                            "Launch FrameGuardia after installation"
+                        },
+                        if self.is_update {
+                            "Opens the FrameGuardia dashboard immediately when update completes"
+                        } else {
+                            "Opens the FrameGuardia dashboard immediately when setup completes"
+                        },
                         self.opt_launch_after,
                         BtnAction::ToggleLaunchAfter,
                     ),
@@ -383,17 +402,26 @@ impl SetupWindow {
                 // Footer buttons
                 let btn_go = Rect::new(WIN_W - 186, WIN_H - 58, 164, 36);
                 let btn_cancel = Rect::new(btn_go.x - 102, WIN_H - 58, 92, 36);
+                let go_lbl = if self.is_update {
+                    "Update FrameGuardia"
+                } else {
+                    "Install FrameGuardia"
+                };
                 draw_btn(&mut surf, &self.fonts, btn_cancel, "Cancel", false, hover_eq(prev_hover, btn_cancel));
-                draw_btn(&mut surf, &self.fonts, btn_go, "Install FrameGuard", true, hover_eq(prev_hover, btn_go));
+                draw_btn(&mut surf, &self.fonts, btn_go, go_lbl, true, hover_eq(prev_hover, btn_go));
                 self.hits.push(Hit { rect: btn_cancel, action: BtnAction::Close, hand: true });
                 self.hits.push(Hit { rect: btn_go, action: BtnAction::StartInstall, hand: true });
             }
 
             Stage::Installing | Stage::Uninstalling => {
                 let heading = if self.stage == Stage::Installing {
-                    "Installing FrameGuard v0.2.0..."
+                    if self.is_update {
+                        "Updating FrameGuardia v0.3.0 (Beta)..."
+                    } else {
+                        "Installing FrameGuardia v0.3.0 (Beta)..."
+                    }
                 } else {
-                    "Uninstalling FrameGuard..."
+                    "Uninstalling FrameGuardia..."
                 };
                 surf.draw_text(
                     heading,
@@ -441,7 +469,11 @@ impl SetupWindow {
                 surf.draw_line_aa(WIN_W as f32 * 0.5 - 2.0, (body.y + 54) as f32, WIN_W as f32 * 0.5 + 9.0, (body.y + 41) as f32, 2.4, theme::EMERALD_BRIGHT);
 
                 surf.draw_text(
-                    "FrameGuard v0.2.0 Installed!",
+                    if self.is_update {
+                        "FrameGuardia v0.3.0 (Beta) Updated!"
+                    } else {
+                        "FrameGuardia v0.3.0 (Beta) Installed!"
+                    },
                     Rect::new(body.x + 20, body.y + 82, body.w - 40, 24),
                     self.fonts.sans_17_bold,
                     theme::TEXT_PRIMARY,
@@ -471,14 +503,14 @@ impl SetupWindow {
 
             Stage::UninstallReady => {
                 surf.draw_text(
-                    "Uninstall FrameGuard v0.2.0?",
+                    "Uninstall FrameGuardia v0.3.0 (Beta)?",
                     Rect::new(body.x + 20, body.y + 28, body.w - 40, 26),
                     self.fonts.sans_17_bold,
                     theme::TEXT_PRIMARY,
                     Align::Left,
                 );
                 surf.draw_text(
-                    "This will stop FrameGuard, remove auto-start, shortcuts, and program files from:",
+                    "This will stop FrameGuardia, remove auto-start, shortcuts, and program files from:",
                     Rect::new(body.x + 20, body.y + 60, body.w - 40, 20),
                     self.fonts.sans_12,
                     theme::TEXT_SECONDARY,
@@ -490,7 +522,7 @@ impl SetupWindow {
 
                 let ry = body.y + 144;
                 surf.draw_text("Also delete saved config & custom game profiles", Rect::new(body.x + 20, ry + 6, body.w - 90, 18), self.fonts.sans_12_semi, theme::TEXT_PRIMARY, Align::Left);
-                surf.draw_text("Removes %LOCALAPPDATA%\\FrameGuard (leave OFF to keep your settings)", Rect::new(body.x + 20, ry + 26, body.w - 90, 16), self.fonts.sans_11, theme::TEXT_SECONDARY, Align::Left);
+                surf.draw_text("Removes %LOCALAPPDATA%\\FrameGuardia (leave OFF to keep your settings)", Rect::new(body.x + 20, ry + 26, body.w - 90, 16), self.fonts.sans_11, theme::TEXT_SECONDARY, Align::Left);
                 let sw = Rect::new(body.right() - 56, ry + 14, 38, 20);
                 draw_switch(&mut surf, sw, self.opt_remove_config);
                 self.hits.push(Hit {
@@ -515,14 +547,14 @@ impl SetupWindow {
 
             Stage::UninstallDone => {
                 surf.draw_text(
-                    "FrameGuard Uninstalled",
+                    "FrameGuardia Uninstalled",
                     Rect::new(body.x + 20, body.y + 84, body.w - 40, 26),
                     self.fonts.sans_17_bold,
                     theme::TEXT_PRIMARY,
                     Align::Center,
                 );
                 surf.draw_text(
-                    "All shortcuts, auto-start tasks, and program files have been removed cleanly.",
+                    "All shortcuts, auto-start tasks, power plan, IFEO profiles, and files were removed.",
                     Rect::new(body.x + 20, body.y + 120, body.w - 40, 20),
                     self.fonts.sans_12,
                     theme::TEXT_SECONDARY,
@@ -605,6 +637,7 @@ impl SetupWindow {
                 let prog = Arc::clone(&self.progress);
                 let hwnd_val = self.hwnd as usize;
                 let opts = InstallOpts {
+                    is_update: self.is_update,
                     power_plan: self.opt_power_plan,
                     autostart: self.opt_autostart,
                     shortcuts: self.opt_shortcuts,
@@ -625,7 +658,7 @@ impl SetupWindow {
             }
             BtnAction::Finish => {
                 if self.opt_launch_after {
-                    let exe = Path::new(INSTALL_DIR).join("frameguard.exe");
+                    let exe = Path::new(INSTALL_DIR).join("frameguardia.exe");
                     let _ = Command::new(exe).spawn();
                 }
                 unsafe {
@@ -664,6 +697,7 @@ impl SetupWindow {
 }
 
 struct InstallOpts {
+    is_update: bool,
     power_plan: bool,
     autostart: bool,
     shortcuts: bool,
@@ -684,8 +718,12 @@ fn set_prog(prog: &Arc<Mutex<ProgressState>>, hwnd: usize, pct: i32, status: &st
 fn run_install(opts: InstallOpts, prog: Arc<Mutex<ProgressState>>, hwnd: usize) {
     let mut summary = Vec::new();
 
-    // 1. Stop any running instance
-    set_prog(&prog, hwnd, 12, "Stopping any running FrameGuard instance...");
+    // 1. Stop any running instance (including legacy frameguard.exe)
+    set_prog(&prog, hwnd, 12, "Stopping any running FrameGuardia instance...");
+    let _ = Command::new("taskkill")
+        .args(["/F", "/IM", "frameguardia.exe"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
     let _ = Command::new("taskkill")
         .args(["/F", "/IM", "frameguard.exe"])
         .creation_flags(CREATE_NO_WINDOW)
@@ -693,30 +731,45 @@ fn run_install(opts: InstallOpts, prog: Arc<Mutex<ProgressState>>, hwnd: usize) 
     std::thread::sleep(std::time::Duration::from_millis(350));
 
     // 2. Write program files
-    set_prog(&prog, hwnd, 30, "Installing FrameGuard v0.2.0 binaries...");
+    set_prog(
+        &prog,
+        hwnd,
+        30,
+        if opts.is_update {
+            "Updating FrameGuardia v0.3.0 (Beta) binaries..."
+        } else {
+            "Installing FrameGuardia v0.3.0 (Beta) binaries..."
+        },
+    );
     let dir = PathBuf::from(INSTALL_DIR);
     if let Err(e) = fs::create_dir_all(&dir) {
         fail(&prog, hwnd, format!("Failed to create {INSTALL_DIR}: {e}"));
         return;
     }
-    let app_path = dir.join("frameguard.exe");
+    let app_path = dir.join("frameguardia.exe");
     if let Err(e) = fs::write(&app_path, EMBEDDED_APP) {
-        fail(&prog, hwnd, format!("Failed to write frameguard.exe: {e}"));
+        fail(&prog, hwnd, format!("Failed to write frameguardia.exe: {e}"));
         return;
     }
+    let _ = fs::write(dir.join("LICENSE"), EMBEDDED_LICENSE);
+    let _ = fs::write(dir.join("THIRD_PARTY_LICENSES.txt"), EMBEDDED_NOTICES);
     let uninst_path = dir.join("uninstall.exe");
     if let Ok(cur_exe) = std::env::current_exe() {
         if !cur_exe.eq(&uninst_path) {
             let _ = fs::copy(&cur_exe, &uninst_path);
         }
     }
-    summary.push(format!("Installed to {INSTALL_DIR}"));
+    summary.push(if opts.is_update {
+        format!("Updated FrameGuardia at {INSTALL_DIR}")
+    } else {
+        format!("Installed to {INSTALL_DIR}")
+    });
 
-    // 3. Install 'FrameGuard Cool & Steady' power plan
+    // 3. Install 'FrameGuardia Cool & Steady' power plan
     if opts.power_plan {
-        set_prog(&prog, hwnd, 52, "Installing 'FrameGuard Cool & Steady' Windows Power Plan...");
+        set_prog(&prog, hwnd, 52, "Installing 'FrameGuardia Cool & Steady' Windows Power Plan...");
         if ensure_power_plan() {
-            summary.push("Installed 'FrameGuard Cool & Steady' Power Plan (unparked + P-core)".into());
+            summary.push("Installed 'FrameGuardia Cool & Steady' Power Plan (unparked + P-core)".into());
         } else {
             summary.push("Power Plan will be configured on first run".into());
         }
@@ -734,7 +787,11 @@ fn run_install(opts: InstallOpts, prog: Arc<Mutex<ProgressState>>, hwnd: usize) 
         summary.push("Created Start Menu & Desktop shortcuts".into());
     }
 
-    // 6. Auto-start scheduled task
+    // 6. Auto-start scheduled task (also cleans up legacy FrameGuard_AutoStart task)
+    let _ = Command::new("schtasks")
+        .args(["/Delete", "/TN", LEGACY_TASK_NAME, "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
     if opts.autostart {
         set_prog(&prog, hwnd, 94, "Configuring silent Admin auto-start task...");
         let exe_s = app_path.to_string_lossy().to_string();
@@ -774,9 +831,9 @@ fn run_install(opts: InstallOpts, prog: Arc<Mutex<ProgressState>>, hwnd: usize) 
 }
 
 fn run_uninstall(remove_config: bool, prog: Arc<Mutex<ProgressState>>, hwnd: usize) {
-    set_prog(&prog, hwnd, 20, "Stopping FrameGuard...");
+    set_prog(&prog, hwnd, 20, "Stopping FrameGuardia...");
     let _ = Command::new("taskkill")
-        .args(["/F", "/IM", "frameguard.exe"])
+        .args(["/F", "/IM", "frameguardia.exe"])
         .creation_flags(CREATE_NO_WINDOW)
         .output();
     std::thread::sleep(std::time::Duration::from_millis(350));
@@ -786,22 +843,32 @@ fn run_uninstall(remove_config: bool, prog: Arc<Mutex<ProgressState>>, hwnd: usi
         .args(["/Delete", "/TN", TASK_NAME, "/F"])
         .creation_flags(CREATE_NO_WINDOW)
         .output();
+    let _ = Command::new("schtasks")
+        .args(["/Delete", "/TN", LEGACY_TASK_NAME, "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
 
-    set_prog(&prog, hwnd, 60, "Removing shortcuts & registry entries...");
+    set_prog(&prog, hwnd, 50, "Restoring power plan & cleaning IFEO profiles...");
+    remove_power_plan();
+    cleanup_ifeo_profiles();
+
+    set_prog(&prog, hwnd, 68, "Removing shortcuts & registry entries...");
     remove_shortcuts();
     unregister_uninstall_entry();
 
     if remove_config {
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            let _ = fs::remove_dir_all(PathBuf::from(local).join("FrameGuard"));
+            let _ = fs::remove_dir_all(PathBuf::from(&local).join("FrameGuardia"));
         }
     }
 
     set_prog(&prog, hwnd, 85, "Removing program files...");
     let dir = PathBuf::from(INSTALL_DIR);
-    let _ = fs::remove_file(dir.join("frameguard.exe"));
+    let _ = fs::remove_file(dir.join("frameguardia.exe"));
+    let _ = fs::remove_file(dir.join("LICENSE"));
+    let _ = fs::remove_file(dir.join("THIRD_PARTY_LICENSES.txt"));
 
-    // Schedule self-cleanup of uninstall.exe + C:\Program Files\FrameGuard after process exits
+    // Schedule self-cleanup of uninstall.exe + C:\Program Files\FrameGuardia after process exits
     let _ = Command::new("cmd")
         .args([
             "/C",
@@ -842,9 +909,7 @@ fn ensure_power_plan() -> bool {
         return false;
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    if text.to_ascii_lowercase().contains("frameguard cool & steady")
-        || text.to_ascii_lowercase().contains("valorant cool & steady")
-    {
+    if text.to_ascii_lowercase().contains("frameguardia cool & steady") {
         return true;
     }
 
@@ -872,7 +937,7 @@ fn ensure_power_plan() -> bool {
         .args([
             "/changename",
             &new_guid,
-            "FrameGuard Cool & Steady",
+            "FrameGuardia Cool & Steady",
             "Unparked cores, hybrid P-core scheduling, active cooling & tunable MHz ceiling",
         ])
         .creation_flags(CREATE_NO_WINDOW)
@@ -906,6 +971,122 @@ fn ensure_power_plan() -> bool {
     true
 }
 
+fn remove_power_plan() {
+    let Ok(list_out) = Command::new("powercfg")
+        .arg("/list")
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return;
+    };
+    let text = String::from_utf8_lossy(&list_out.stdout);
+    let mut fg_guids: Vec<String> = Vec::new();
+    let mut was_active = false;
+    for line in text.lines() {
+        if line.to_ascii_lowercase().contains("frameguardia cool & steady")
+            || line.to_ascii_lowercase().contains("frameguard cool & steady")
+        {
+            if let Some(g) = extract_guid(line) {
+                if line.contains('*') {
+                    was_active = true;
+                }
+                fg_guids.push(g);
+            }
+        }
+    }
+    if fg_guids.is_empty() {
+        return;
+    }
+    if was_active {
+        let _ = Command::new("powercfg")
+            .args(["/setactive", SCHEME_BALANCED_GUID])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+    for guid in fg_guids {
+        let _ = Command::new("powercfg")
+            .args(["/delete", &guid])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+}
+
+fn cleanup_ifeo_profiles() {
+    let mut exes: Vec<String> = vec![
+        "VALORANT-Win64-Shipping.exe",
+        "r5apex.exe",
+        "r5apex_dx12.exe",
+        "GTA5.exe",
+        "GTA5_Enhanced.exe",
+        "FiveM_GTAProcess.exe",
+        "cs2.exe",
+        "FortniteClient-Win64-Shipping.exe",
+        "League of Legends.exe",
+        "Overwatch.exe",
+        "dota2.exe",
+        "TslGame.exe",
+        "RainbowSix.exe",
+        "RainbowSix_Vulkan.exe",
+        "RainbowSix_BE.exe",
+        "cod.exe",
+        "ModernWarfare.exe",
+        "RocketLeague.exe",
+        "Marvel-Win64-Shipping.exe",
+        "project8.exe",
+        "eldenring.exe",
+        "Cyberpunk2077.exe",
+        "helldivers2.exe",
+        "RustClient.exe",
+        "EscapeFromTarkov.exe",
+        "destiny2.exe",
+        "GenshinImpact.exe",
+        "RobloxPlayerBeta.exe",
+        "Minecraft.Windows.exe",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+
+    // Also inspect saved config.json for any user-added custom game executables
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        for folder in ["FrameGuardia", "FrameGuard"] {
+            let cfg_path = PathBuf::from(&local).join(folder).join("config.json");
+            if let Ok(raw) = fs::read_to_string(&cfg_path) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(games) = v.get("games").and_then(|g| g.as_array()) {
+                        for g in games {
+                            if let Some(arr) = g.get("executables").and_then(|e| e.as_array()) {
+                                for item in arr {
+                                    if let Some(s) = item.as_str() {
+                                        if !s.contains('*') && s.to_ascii_lowercase().ends_with(".exe") {
+                                            exes.push(s.to_string());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let val_w = to_wide("CpuPriorityClass");
+    for exe in exes {
+        let subkey = format!(
+            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\{exe}\\PerfOptions"
+        );
+        let sub_w = to_wide(&subkey);
+        unsafe {
+            let mut hkey: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(HKEY_LOCAL_MACHINE, sub_w.as_ptr(), 0, KEY_SET_VALUE, &mut hkey) == 0 {
+                let _ = RegDeleteValueW(hkey, val_w.as_ptr());
+                RegCloseKey(hkey);
+            }
+        }
+    }
+}
+
 fn extract_guid(text: &str) -> Option<String> {
     for tok in text.split_whitespace() {
         let t = tok.trim_matches(|c: char| !c.is_ascii_hexdigit() && c != '-');
@@ -926,13 +1107,13 @@ fn create_shortcuts(app_path: &Path) {
     let workdir = INSTALL_DIR.replace('\'', "''");
     let ps = format!(
         "$ws = New-Object -ComObject WScript.Shell; \
-         $smDir = Join-Path $env:ProgramData 'Microsoft\\Windows\\Start Menu\\Programs\\FrameGuard'; \
+         $smDir = Join-Path $env:ProgramData 'Microsoft\\Windows\\Start Menu\\Programs\\FrameGuardia'; \
          New-Item -ItemType Directory -Force -Path $smDir | Out-Null; \
-         $s1 = $ws.CreateShortcut((Join-Path $smDir 'FrameGuard.lnk')); \
-         $s1.TargetPath = '{target}'; $s1.WorkingDirectory = '{workdir}'; $s1.IconLocation = '{target},0'; $s1.Description = 'FrameGuard v0.1.0 (beta)'; $s1.Save(); \
-         $desk = Join-Path $env:PUBLIC 'Desktop\\FrameGuard.lnk'; \
+         $s1 = $ws.CreateShortcut((Join-Path $smDir 'FrameGuardia.lnk')); \
+         $s1.TargetPath = '{target}'; $s1.WorkingDirectory = '{workdir}'; $s1.IconLocation = '{target},0'; $s1.Description = 'FrameGuardia v0.3.0 (Beta)'; $s1.Save(); \
+         $desk = Join-Path $env:PUBLIC 'Desktop\\FrameGuardia.lnk'; \
          $s2 = $ws.CreateShortcut($desk); \
-         $s2.TargetPath = '{target}'; $s2.WorkingDirectory = '{workdir}'; $s2.IconLocation = '{target},0'; $s2.Description = 'FrameGuard v0.1.0 (beta)'; $s2.Save();"
+         $s2.TargetPath = '{target}'; $s2.WorkingDirectory = '{workdir}'; $s2.IconLocation = '{target},0'; $s2.Description = 'FrameGuardia v0.3.0 (Beta)'; $s2.Save();"
     );
     let _ = Command::new("powershell")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
@@ -948,11 +1129,11 @@ fn remove_shortcuts() {
                 .join("Windows")
                 .join("Start Menu")
                 .join("Programs")
-                .join("FrameGuard"),
+                .join("FrameGuardia"),
         );
     }
     if let Ok(pub_dir) = std::env::var("PUBLIC") {
-        let _ = fs::remove_file(PathBuf::from(pub_dir).join("Desktop").join("FrameGuard.lnk"));
+        let _ = fs::remove_file(PathBuf::from(pub_dir).join("Desktop").join("FrameGuardia.lnk"));
     }
 }
 
@@ -977,7 +1158,7 @@ fn register_uninstall_entry(app_path: &Path, uninst_path: &Path) {
         }
         reg_set_sz(hkey, "DisplayName", DISPLAY_NAME);
         reg_set_sz(hkey, "DisplayVersion", DISPLAY_VERSION);
-        reg_set_sz(hkey, "Publisher", "FrameGuard");
+        reg_set_sz(hkey, "Publisher", "FrameGuardia");
         reg_set_sz(hkey, "InstallLocation", INSTALL_DIR);
         reg_set_sz(hkey, "DisplayIcon", &format!("{},0", app_path.display()));
         reg_set_sz(
@@ -1171,6 +1352,9 @@ fn main() {
         .unwrap_or(false);
     let uninstall_mode =
         is_uninstall_exe || args.iter().any(|a| a.eq_ignore_ascii_case("--uninstall"));
+    let update_mode = !uninstall_mode
+        && (args.iter().any(|a| a.eq_ignore_ascii_case("--update"))
+            || Path::new(INSTALL_DIR).join("frameguardia.exe").is_file());
     let silent = args.iter().any(|a| a.eq_ignore_ascii_case("--silent"));
 
     if silent {
@@ -1186,6 +1370,7 @@ fn main() {
         } else {
             run_install(
                 InstallOpts {
+                    is_update: update_mode,
                     power_plan: true,
                     autostart: true,
                     shortcuts: true,
@@ -1197,7 +1382,7 @@ fn main() {
         return;
     }
 
-    if SetupWindow::open(uninstall_mode).is_none() {
+    if SetupWindow::open(uninstall_mode, update_mode).is_none() {
         return;
     }
 

@@ -1,5 +1,5 @@
 param(
-    [string]$ExePath = "d:\Frame Guard\target\release\frameguard.exe",
+    [string]$ExePath = "d:\Frame Guard\target\release\frameguardia.exe",
     [int]$WarmupSec = 4,
     [int]$SampleSec = 15
 )
@@ -13,7 +13,7 @@ function Measure-Mode {
         [string[]]$ArgsList
     )
 
-    Get-Process -Name "frameguard" -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process -Name "frameguardia" -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
 
     $proc = if ($ArgsList -and $ArgsList.Count -gt 0) {
@@ -33,7 +33,7 @@ function Measure-Mode {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
     # Fast single-shot multi-sample counter collection for exact Task Manager Working Set - Private
-    $ctrSamples = Get-Counter -Counter "\Process(frameguard)\Working Set - Private" -SampleInterval 1 -MaxSamples $SampleSec -ErrorAction SilentlyContinue
+    $ctrSamples = Get-Counter -Counter "\Process(frameguardia)\Working Set - Private" -SampleInterval 1 -MaxSamples $SampleSec -ErrorAction SilentlyContinue
 
     $sw.Stop()
     $proc.Refresh()

@@ -183,7 +183,7 @@ impl PowerManager {
     /// Boosts Windows system timer resolution to 0.5ms (5000 x 100ns) during gameplay,
     /// reducing frame-pacing jitter and input/sleep latency. Cleanly restored on exit.
     /// Explicitly disables Win11 IGNORE_TIMER_RESOLUTION throttling so tray-minimized
-    /// FrameGuard keeps its 0.5ms timer boost active while you play.
+    /// FrameGuardia keeps its 0.5ms timer boost active while you play.
     pub fn set_timer_resolution_boost(&mut self, enable: bool) -> Option<String> {
         let f = self.nt_set_timer_res?;
         if enable && !self.timer_boosted {
@@ -208,9 +208,9 @@ impl PowerManager {
         None
     }
 
-    /// Finds an existing "FrameGuard Cool & Steady" or "Valorant Cool & Steady" plan, or creates one.
+    /// Finds an existing "FrameGuardia Cool & Steady" plan, or creates one.
     pub fn ensure_gaming_plan(&mut self) {
-        if let Some((guid, name)) = find_plan_matching(&["FrameGuard Cool & Steady", "Valorant Cool & Steady"]) {
+        if let Some((guid, name)) = find_plan_matching(&["FrameGuardia Cool & Steady"]) {
             self.gaming_plan_guid = Some(guid);
             self.gaming_plan_name = name;
             return;
@@ -231,7 +231,7 @@ impl PowerManager {
                             .args([
                                 "/changename",
                                 &new_guid_str,
-                                "FrameGuard Cool & Steady",
+                                "FrameGuardia Cool & Steady",
                                 "Unparked cores, active cooling, and tunable MHz ceiling for multi-match gaming",
                             ])
                             .creation_flags(CREATE_NO_WINDOW)
@@ -260,7 +260,7 @@ impl PowerManager {
                         }
 
                         self.gaming_plan_guid = Some(new_guid);
-                        self.gaming_plan_name = "FrameGuard Cool & Steady".into();
+                        self.gaming_plan_name = "FrameGuardia Cool & Steady".into();
                     }
                 }
             }
@@ -391,7 +391,7 @@ impl PowerManager {
         let target = match self.previous_plan_guid.take() {
             Some(prev) => prev,
             None => {
-                // Fallback: if Windows booted directly into the FrameGuard gaming plan,
+                // Fallback: if Windows booted directly into the FrameGuardia gaming plan,
                 // restore the standard Windows Balanced scheme instead of staying stuck.
                 let active = self.get_active_scheme()?;
                 let gaming = self.gaming_plan_guid?;
@@ -526,7 +526,7 @@ fn find_plan_matching(names: &[&str]) -> Option<(GUID, String)> {
 }
 
 /// On Windows 11 22H2+, explicitly clears `PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION`
-/// on the current process so FrameGuard's 0.5ms timer resolution boost remains honored even
+/// on the current process so FrameGuardia's 0.5ms timer resolution boost remains honored even
 /// when minimized to the system tray.
 fn configure_win11_timer_throttling(ignore_timer: bool) -> bool {
     let state = PROCESS_POWER_THROTTLING_STATE {

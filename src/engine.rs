@@ -46,7 +46,7 @@ pub enum TrayVisualState {
     ThermalGuard,
 }
 
-pub struct FrameGuardEngine {
+pub struct FrameGuardiaEngine {
     pub config: AppConfig,
     pub power: PowerManager,
     pub tamer: ProcessTamer,
@@ -70,7 +70,7 @@ pub struct FrameGuardEngine {
     async_logs: Arc<Mutex<Vec<(String, String)>>>,
 }
 
-impl FrameGuardEngine {
+impl FrameGuardiaEngine {
     pub fn new() -> Self {
         let config = AppConfig::load();
         let mut power = PowerManager::new();
@@ -109,7 +109,7 @@ impl FrameGuardEngine {
         engine.log(
             "info",
             format!(
-                "FrameGuard v0.2.0 ready ({} mode{}) · {} profiles",
+                "FrameGuardia v0.3.0 (Beta) ready ({} mode{}) · {} profiles",
                 if engine.monitor.hw.is_elevated { "Admin" } else { "Standard" },
                 if engine.booster.is_hybrid_cpu() { " · Hybrid P/E CPU" } else { "" },
                 engine.config.games.len()
@@ -126,10 +126,10 @@ impl FrameGuardEngine {
         );
         engine.log(
             "ok",
-            "FrameGuard Core & Thermal auto-engine armed (100% anti-cheat safe).",
+            "FrameGuardia Core & Thermal auto-engine armed (zero-injection user-mode).",
         );
 
-        // If a game is ALREADY running when FrameGuard starts, engage all optimizations immediately!
+        // If a game is ALREADY running when FrameGuardia starts, engage all optimizations immediately!
         if let Some(g) = engine.last_snapshot.active_game.clone() {
             engine.was_game_running = true;
             engine.active_profile_id = initial_prof_id.clone();
@@ -343,11 +343,11 @@ impl FrameGuardEngine {
                     self.log("info", format!("Tamed {extra} newly opened hog(s) + EcoQoS"));
                 }
             }
-            if self.config.probalance_enabled {
-                let spikes = self.tamer.probalance_sweep(
+            if self.config.spike_guard_enabled {
+                let spikes = self.tamer.spike_guard_sweep(
                     active_pid,
                     active_exe.as_deref(),
-                    self.config.probalance_cpu_threshold,
+                    self.config.spike_guard_cpu_threshold,
                     self.config.eco_qos_background,
                 );
                 if !spikes.is_empty() {
@@ -454,7 +454,7 @@ impl FrameGuardEngine {
             (
                 TrayVisualState::ThermalGuard,
                 format!(
-                    "FrameGuard — HOT ({} MHz | {}°C)",
+                    "FrameGuardia — HOT ({} MHz | {}°C)",
                     snap.effective_cpu_mhz, snap.gpu_temp_c
                 ),
             )
@@ -467,7 +467,7 @@ impl FrameGuardEngine {
             (
                 TrayVisualState::ActiveCool,
                 format!(
-                    "FrameGuard — {label} ({} MHz | {}°C)",
+                    "FrameGuardia — {label} ({} MHz | {}°C)",
                     snap.effective_cpu_mhz, snap.gpu_temp_c
                 ),
             )
@@ -475,7 +475,7 @@ impl FrameGuardEngine {
             (
                 TrayVisualState::Standby,
                 format!(
-                    "FrameGuard — Standby ({} MHz | {}°C)",
+                    "FrameGuardia — Standby ({} MHz | {}°C)",
                     snap.effective_cpu_mhz, snap.gpu_temp_c
                 ),
             )
@@ -650,7 +650,7 @@ impl FrameGuardEngine {
                 },
             );
         } else {
-            self.log("warn", "Run FrameGuard as Administrator to configure IFEO High-Priority");
+            self.log("warn", "Run FrameGuardia as Administrator to configure IFEO High-Priority");
         }
     }
 

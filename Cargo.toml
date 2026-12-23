@@ -1,21 +1,23 @@
 [package]
-name = "frameguard"
-version = "0.2.0"
+name = "frameguardia"
+version = "0.3.0-beta"
 edition = "2024"
-default-run = "frameguard"
-description = "FrameGuard v0.2.0 — Universal anti-cheat-safe Rust thermal & CPU bottleneck controller for PC gaming"
+license = "MIT"
+repository = "https://github.com/akiistaken/FrameGuard"
+default-run = "frameguardia"
+description = "FrameGuardia v0.3.0 (Beta) — Native Rust zero-injection thermal & CPU bottleneck controller for PC gaming"
 
 [features]
 default = []
 installer = []
 
 [[bin]]
-name = "frameguard"
+name = "frameguardia"
 path = "src/main.rs"
 
 [[bin]]
-name = "frameguard-setup"
-path = "src/bin/frameguard_setup.rs"
+name = "frameguardia-setup"
+path = "src/bin/frameguardia_setup.rs"
 required-features = ["installer"]
 
 [dependencies]

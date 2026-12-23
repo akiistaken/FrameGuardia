@@ -1,5 +1,5 @@
 /* ==========================================================================
-   FrameGuard Website — Interactive Telemetry Workbench, Release Resolver & UI
+   FrameGuardia Website — Interactive Telemetry Workbench, Release Resolver & UI
    Zero dependencies, progressive enhancement only.
    ========================================================================== */
 

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
-    println!("cargo:rerun-if-changed=assets/frameguard.ico");
+    println!("cargo:rerun-if-changed=assets/frameguardia.ico");
     println!("cargo:rerun-if-changed=assets/app.manifest");
     println!("cargo:rerun-if-changed=assets/setup.manifest");
     println!("cargo:rerun-if-changed=assets/app.rc");
@@ -13,8 +13,8 @@ fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let assets = manifest_dir.join("assets");
 
-    compile_res(&assets, "app.rc", &out_dir.join("app_res.o"), "frameguard");
-    compile_res(&assets, "setup.rc", &out_dir.join("setup_res.o"), "frameguard-setup");
+    compile_res(&assets, "app.rc", &out_dir.join("app_res.o"), "frameguardia");
+    compile_res(&assets, "setup.rc", &out_dir.join("setup_res.o"), "frameguardia-setup");
 }
 
 fn compile_res(assets: &PathBuf, rc_name: &str, out_obj: &PathBuf, bin_name: &str) {
