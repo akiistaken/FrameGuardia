@@ -5,6 +5,7 @@
 use crate::canvas::{make_font, Align, Rect, Surface};
 use crate::config::{parse_hex_rgb, OverlayAnchor, OverlayConfig, OverlayLayout};
 use crate::engine::{format_mhz, local_hm};
+use crate::fps::PresentMode;
 use crate::telemetry::TelemetrySnapshot;
 use crate::theme::{self, Color};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -125,14 +126,15 @@ impl PerformanceOverlay {
         }
 
         let items = collect_metrics(cfg, snap, gaming_mode, gpu_hot_limit);
-        if items.is_empty() {
+        let show_graph = cfg.metrics.frametime_graph && snap.recent_ft_len >= 2;
+        if items.is_empty() && !show_graph {
             self.hide();
             return;
         }
 
         // Skip full rasterization & UpdateLayeredWindow if rendered content/style is unchanged
         let mut key = format!(
-            "{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             cfg.layout,
             cfg.anchor,
             cfg.margin_x,
@@ -146,7 +148,8 @@ impl PerformanceOverlay {
             cfg.corner_radius,
             cfg.show_border,
             cfg.show_labels,
-            self.drag_unlocked
+            self.drag_unlocked,
+            show_graph
         );
         key.push_str(&cfg.accent_hex);
         for it in &items {
@@ -155,12 +158,19 @@ impl PerformanceOverlay {
             key.push(':');
             key.push_str(&it.value);
         }
+        if show_graph {
+            let n = (snap.recent_ft_len as usize).min(snap.recent_frametimes_ms.len());
+            key.push_str(&format!("|G:{n}:"));
+            for &v in &snap.recent_frametimes_ms[..n] {
+                key.push_str(&format!("{},", (v * 10.0) as u32));
+            }
+        }
         if self.last_render_key == key {
             return;
         }
         self.last_render_key = key;
 
-        self.render(cfg, &items);
+        self.render(cfg, &items, snap, show_graph);
     }
 
     fn create_window(&mut self) {
@@ -193,7 +203,13 @@ impl PerformanceOverlay {
         }
     }
 
-    fn render(&mut self, cfg: &OverlayConfig, items: &[MetricItem]) {
+    fn render(
+        &mut self,
+        cfg: &OverlayConfig,
+        items: &[MetricItem],
+        snap: &TelemetrySnapshot,
+        show_graph: bool,
+    ) {
         let font_px = cfg.font_size.clamp(10, 22) as i32;
         let face = if cfg.monospace { "Consolas" } else { "Segoe UI" };
         let f_val = make_font(face, -font_px, 700, false);
@@ -203,6 +219,8 @@ impl PerformanceOverlay {
         let accent_col = Color::rgb(accent_rgb[0], accent_rgb[1], accent_rgb[2]);
         let text_rgb = parse_hex_rgb(&cfg.text_hex, [0xF4, 0xF5, 0xF7]);
         let text_col = Color::rgb(text_rgb[0], text_rgb[1], text_rgb[2]);
+        let warn_rgb = parse_hex_rgb(&cfg.warn_hex, [0xF5, 0x9E, 0x0B]);
+        let warn_col = Color::rgb(warn_rgb[0], warn_rgb[1], warn_rgb[2]);
 
         let pad_x = match cfg.layout {
             OverlayLayout::CompactPill => 10,
@@ -213,6 +231,8 @@ impl PerformanceOverlay {
             _ => 8,
         };
         let row_h = font_px + 7;
+        let horiz_graph_w = if show_graph { 82 } else { 0 };
+        let vert_graph_h = if show_graph { 34 } else { 0 };
 
         // Measure required dimensions using a tiny 1x1 scratch surface for GDI text metrics
         let (win_w, win_h, item_widths) = {
@@ -236,13 +256,15 @@ impl PerformanceOverlay {
             match cfg.layout {
                 OverlayLayout::HorizontalBar | OverlayLayout::CompactPill => {
                     let sep = if cfg.layout == OverlayLayout::CompactPill { 10 } else { 14 };
+                    let graph_extra = if show_graph { horiz_graph_w + sep } else { 0 };
                     let total_inner: i32 = widths
                         .iter()
                         .map(|(lw, vw)| lw + vw)
                         .sum::<i32>()
                         + (items.len().saturating_sub(1) as i32) * sep
+                        + graph_extra
                         + if self.drag_unlocked { 56 } else { 12 };
-                    let w = (total_inner + pad_x * 2).clamp(120, 1400);
+                    let w = (total_inner + pad_x * 2).clamp(120, 1520);
                     let h = (row_h + pad_y * 2).clamp(24, 64);
                     (w, h, widths)
                 }
@@ -250,8 +272,9 @@ impl PerformanceOverlay {
                     let max_lbl = widths.iter().map(|(lw, _)| *lw).max().unwrap_or(0);
                     let max_val = widths.iter().map(|(_, vw)| *vw).max().unwrap_or(60);
                     let header_h = if self.drag_unlocked { 20 } else { 0 };
-                    let w = (max_lbl + max_val + pad_x * 2 + 18).clamp(150, 420);
-                    let h = (items.len() as i32 * row_h + pad_y * 2 + header_h).clamp(32, 600);
+                    let w = (max_lbl + max_val + pad_x * 2 + 18).clamp(160, 420);
+                    let h = (items.len() as i32 * row_h + pad_y * 2 + header_h + vert_graph_h)
+                        .clamp(32, 660);
                     (w, h, widths)
                 }
             }
@@ -336,7 +359,7 @@ impl PerformanceOverlay {
                         shadow,
                     );
                     x += vw;
-                    if idx + 1 < items.len() {
+                    if idx + 1 < items.len() || show_graph {
                         // Subtle vertical divider
                         let dx = x + sep / 2;
                         surf.fill_rect(
@@ -345,6 +368,20 @@ impl PerformanceOverlay {
                         );
                         x += sep;
                     }
+                }
+                if show_graph {
+                    let gx = x;
+                    let gy = pad_y + 2;
+                    let gw = (win_w - gx - pad_x - if self.drag_unlocked { 46 } else { 0 }).max(40);
+                    let gh = (win_h - pad_y * 2 - 4).max(14);
+                    draw_frametime_sparkline(
+                        &mut surf,
+                        Rect::new(gx, gy, gw, gh),
+                        &snap.recent_frametimes_ms,
+                        snap.recent_ft_len as usize,
+                        accent_col,
+                        warn_col,
+                    );
                 }
                 if self.drag_unlocked {
                     surf.draw_text_layered_with_scratch(
@@ -400,6 +437,17 @@ impl PerformanceOverlay {
                         shadow,
                     );
                     y += row_h;
+                }
+                if show_graph {
+                    let gr = Rect::new(pad_x, y + 4, (win_w - pad_x * 2).max(60), vert_graph_h - 6);
+                    draw_frametime_sparkline(
+                        &mut surf,
+                        gr,
+                        &snap.recent_frametimes_ms,
+                        snap.recent_ft_len as usize,
+                        accent_col,
+                        warn_col,
+                    );
                 }
             }
         }
@@ -502,6 +550,17 @@ fn collect_metrics(
             accent: theme::CYAN,
         });
     }
+    if m.fps_0_1_low {
+        let val = match snap.fps_0_1_low {
+            Some(low) => format!("{low:.0}"),
+            None => "--".into(),
+        };
+        out.push(MetricItem {
+            label: "0.1%",
+            value: val,
+            accent: theme::VIOLET,
+        });
+    }
     if m.frametime {
         let val = match snap.frametime_ms {
             Some(ft) => format!("{ft:.1}ms"),
@@ -514,6 +573,19 @@ fn collect_metrics(
         out.push(MetricItem {
             label: "FT",
             value: val,
+            accent: col,
+        });
+    }
+    if m.present_mode {
+        let col = match snap.present_mode {
+            PresentMode::HardwareIndependentFlip | PresentMode::HardwareComposed => accent,
+            PresentMode::ComposedFlip => warn,
+            PresentMode::Copy => theme::RED,
+            PresentMode::Unknown => theme::TEXT_MUTED,
+        };
+        out.push(MetricItem {
+            label: "FLIP",
+            value: snap.present_mode.short_label().into(),
             accent: col,
         });
     }
@@ -587,30 +659,32 @@ fn collect_metrics(
     }
     if snap.gpu_available && (m.gpu_temp || m.gpu_util || m.gpu_power || m.gpu_clock) {
         let mut parts: Vec<String> = Vec::with_capacity(4);
-        if m.gpu_temp {
+        if m.gpu_temp && snap.gpu_temp_available {
             parts.push(format!("{}°C", snap.gpu_temp_c));
         }
         if m.gpu_util {
             parts.push(format!("{}%", snap.gpu_util_pct));
         }
-        if m.gpu_clock {
+        if m.gpu_clock && snap.gpu_clock_mhz > 0 {
             parts.push(format!("{}MHz", snap.gpu_clock_mhz));
         }
-        if m.gpu_power {
+        if m.gpu_power && snap.gpu_power_w > 0.1 {
             parts.push(format!("{:.0}W", snap.gpu_power_w));
         }
-        let col = if snap.gpu_temp_c >= gpu_hot_limit {
-            theme::RED
-        } else if snap.gpu_temp_c >= 75 {
-            warn
-        } else {
-            theme::TEXT_PRIMARY
-        };
-        out.push(MetricItem {
-            label: "GPU",
-            value: parts.join(" "),
-            accent: col,
-        });
+        if !parts.is_empty() {
+            let col = if snap.gpu_temp_available && snap.gpu_temp_c >= gpu_hot_limit {
+                theme::RED
+            } else if snap.gpu_temp_available && snap.gpu_temp_c >= 75 {
+                warn
+            } else {
+                theme::TEXT_PRIMARY
+            };
+            out.push(MetricItem {
+                label: "GPU",
+                value: parts.join(" "),
+                accent: col,
+            });
+        }
     }
     if snap.gpu_available && m.gpu_vram {
         out.push(MetricItem {
@@ -730,6 +804,69 @@ unsafe extern "system" fn overlay_wnd_proc(
             0
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+fn draw_frametime_sparkline(
+    surf: &mut Surface,
+    r: Rect,
+    samples: &[f32],
+    len: usize,
+    accent: Color,
+    warn: Color,
+) {
+    let n = len.min(samples.len());
+    if n < 2 || r.w < 16 || r.h < 10 {
+        return;
+    }
+
+    surf.fill_rounded_rect(
+        r,
+        4.0,
+        Color::rgba(0x08, 0x09, 0x0C, 150),
+        Some(Color::rgba(255, 255, 255, 24)),
+    );
+
+    let data = &samples[..n];
+    let mut max_ms = 22.0f32;
+    for &v in data {
+        if v > max_ms {
+            max_ms = v;
+        }
+    }
+    max_ms = max_ms.min(60.0);
+
+    // Subtle 16.6ms (60 FPS) reference line
+    let ref_y = r.y as f32 + r.h as f32 - 2.0 - ((16.67 / max_ms).min(1.0) * (r.h - 4) as f32);
+    surf.draw_line_aa(
+        r.x as f32 + 2.0,
+        ref_y,
+        (r.x + r.w) as f32 - 2.0,
+        ref_y,
+        1.0,
+        Color::rgba(255, 255, 255, 26),
+    );
+
+    let inner_w = (r.w - 4).max(4) as f32;
+    let inner_h = (r.h - 4).max(4) as f32;
+    let step_x = inner_w / (n - 1) as f32;
+
+    for i in 1..n {
+        let v0 = data[i - 1].clamp(0.0, max_ms);
+        let v1 = data[i].clamp(0.0, max_ms);
+        let x0 = r.x as f32 + 2.0 + (i - 1) as f32 * step_x;
+        let x1 = r.x as f32 + 2.0 + i as f32 * step_x;
+        let y0 = r.y as f32 + r.h as f32 - 2.0 - (v0 / max_ms) * inner_h;
+        let y1 = r.y as f32 + r.h as f32 - 2.0 - (v1 / max_ms) * inner_h;
+        let peak = v0.max(v1);
+        let col = if peak >= 33.0 {
+            theme::RED
+        } else if peak >= 20.0 {
+            warn
+        } else {
+            accent
+        };
+        surf.draw_line_aa(x0, y0, x1, y1, 1.5, col);
     }
 }
 

@@ -27,11 +27,11 @@ pub const MENU_OPEN: u32 = 1001;
 pub const MENU_TOGGLE_GAMING: u32 = 1002;
 pub const MENU_TOGGLE_OVERLAY: u32 = 1003;
 pub const MENU_TOGGLE_CROSSHAIR: u32 = 1004;
-pub const MENU_CAP_2700: u32 = 1010;
-pub const MENU_CAP_2900: u32 = 1011;
-pub const MENU_CAP_3100: u32 = 1012;
-pub const MENU_CAP_3400: u32 = 1013;
-pub const MENU_CAP_3800: u32 = 1014;
+pub const MENU_CAP_0: u32 = 1010;
+pub const MENU_CAP_1: u32 = 1011;
+pub const MENU_CAP_2: u32 = 1012;
+pub const MENU_CAP_3: u32 = 1013;
+pub const MENU_CAP_4: u32 = 1014;
 pub const MENU_PURGE_RAM: u32 = 1020;
 pub const MENU_CLEAN_TEMP: u32 = 1021;
 pub const MENU_EXIT: u32 = 1099;
@@ -56,7 +56,7 @@ impl NativeTray {
             last_tooltip: String::new(),
             added: false,
         };
-        tray.add("FrameGuardia v0.3.0 (Beta) — Standby");
+        tray.add("FrameGuardia v1.0.0 — Standby");
         tray
     }
 
@@ -113,6 +113,7 @@ impl NativeTray {
         gaming_active: bool,
         overlay_active: bool,
         crosshair_active: bool,
+        cap_presets: &[(u32, &'static str); 5],
     ) -> Option<u32> {
         unsafe {
             let menu = CreatePopupMenu();
@@ -147,11 +148,15 @@ impl NativeTray {
 
             let sub = CreatePopupMenu();
             if !sub.is_null() {
-                append_item(sub, MENU_CAP_2700, "2700 MHz — Ultra-Cool");
-                append_item(sub, MENU_CAP_2900, "2900 MHz — Cool");
-                append_item(sub, MENU_CAP_3100, "3100 MHz — Balanced ★");
-                append_item(sub, MENU_CAP_3400, "3400 MHz — Turbo");
-                append_item(sub, MENU_CAP_3800, "Uncapped (Max Boost)");
+                let ids = [MENU_CAP_0, MENU_CAP_1, MENU_CAP_2, MENU_CAP_3, MENU_CAP_4];
+                for (id, &(mhz, lbl)) in ids.into_iter().zip(cap_presets.iter()) {
+                    let txt = if mhz == 0 {
+                        format!("{lbl} (Max Boost)")
+                    } else {
+                        format!("{mhz} MHz — {lbl}")
+                    };
+                    append_item(sub, id, &txt);
+                }
                 let sub_title = to_wide("CPU Thermal Ceiling");
                 AppendMenuW(menu, MF_POPUP, sub as usize, sub_title.as_ptr());
             }

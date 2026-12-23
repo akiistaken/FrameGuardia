@@ -1,11 +1,11 @@
 [package]
 name = "frameguardia"
-version = "0.3.0-beta"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/akiistaken/FrameGuardia"
 default-run = "frameguardia"
-description = "FrameGuardia v0.3.0 (Beta) — Native Rust zero-injection thermal & CPU bottleneck controller for PC gaming"
+description = "FrameGuardia v1.0.0 — Universal, anti-cheat-safe native Rust thermal, CPU Sets & ETW performance controller for PC gaming"
 
 [features]
 default = []

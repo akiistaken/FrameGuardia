@@ -1,0 +1,42 @@
+name: CI (Build, Tests & Footprint Gate)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify windres (MinGW-w64) is on PATH
+        shell: pwsh
+        run: |
+          if (-not (Get-Command windres -ErrorAction SilentlyContinue)) {
+            $mingwBin = "C:\msys64\mingw64\bin"
+            if (Test-Path $mingwBin) {
+              "$mingwBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+          windres --version
+
+      - name: Run unit tests (zero warnings)
+        shell: pwsh
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --bin frameguardia
+
+      - name: Build release app, setup wizard, portable zip & SHA-256
+        shell: pwsh
+        run: .\scripts\build-installer.ps1
+
+      - name: Verify Tray RAM & CPU footprint regression gate
+        shell: pwsh
+        run: .\scripts\benchmark.ps1 -WarmupSec 3 -SampleSec 8 -FailOnRegression

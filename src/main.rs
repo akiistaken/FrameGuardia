@@ -5,9 +5,11 @@ mod config;
 mod crosshair;
 mod engine;
 mod fps;
+mod journal;
 mod overlay;
 mod ping;
 mod power;
+mod sessions;
 mod system;
 mod telemetry;
 mod theme;
@@ -26,9 +28,9 @@ use std::time::Duration;
 use system::trim_current_working_set;
 use toast::ToastManager;
 use tray::{
-    NativeTray, MENU_CAP_2700, MENU_CAP_2900, MENU_CAP_3100, MENU_CAP_3400, MENU_CAP_3800,
-    MENU_CLEAN_TEMP, MENU_EXIT, MENU_OPEN, MENU_PURGE_RAM, MENU_TOGGLE_CROSSHAIR,
-    MENU_TOGGLE_GAMING, MENU_TOGGLE_OVERLAY, WM_TRAY_ICON,
+    NativeTray, MENU_CAP_0, MENU_CAP_1, MENU_CAP_2, MENU_CAP_3, MENU_CAP_4, MENU_CLEAN_TEMP,
+    MENU_EXIT, MENU_OPEN, MENU_PURGE_RAM, MENU_TOGGLE_CROSSHAIR, MENU_TOGGLE_GAMING,
+    MENU_TOGGLE_OVERLAY, WM_TRAY_ICON,
 };
 use ui::{
     DashboardWindow, WM_UI_CLOSED, WM_UI_EXIT_APP, WM_UI_SHOW_TOAST, WM_UI_SYNC_OVERLAY,
@@ -54,8 +56,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     GetWindowLongPtrW, PostMessageW, PostQuitMessage, RegisterClassW, SetWindowLongPtrW,
     TranslateMessage, CREATESTRUCTW, GWLP_USERDATA, MSG, RI_MOUSE_LEFT_BUTTON_DOWN,
-    RI_MOUSE_RIGHT_BUTTON_DOWN, WM_APP, WM_CREATE, WM_DESTROY, WM_HOTKEY, WM_INPUT, WM_KEYDOWN,
-    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP, WM_APP, WM_CREATE, WM_DESTROY,
+    WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
 };
 
 const HOST_CLASS: &str = "FrameGuardia_HostController_v2";
@@ -75,6 +77,7 @@ struct AppController {
     crosshair: CrosshairOverlay,
     dash_hwnd: HWND,
     raw_input_active: bool,
+    xhair_hide_on_ads: bool,
 }
 
 impl AppController {
@@ -151,6 +154,7 @@ impl AppController {
                 eng.config.gpu_hot_threshold_c,
             );
             let xh_vis = eng.should_show_crosshair();
+            self.xhair_hide_on_ads = xh_vis && eng.config.crosshair.hide_on_ads;
             self.crosshair.update(xh_vis, &eng.config.crosshair);
             if repaint_dash && !self.dash_hwnd.is_null() {
                 DashboardWindow::notify_state_changed(
@@ -206,15 +210,10 @@ impl AppController {
                 }
                 self.sync_overlay_now(true);
             }
-            MENU_CAP_2700 | MENU_CAP_2900 | MENU_CAP_3100 | MENU_CAP_3400 | MENU_CAP_3800 => {
-                let mhz = match cmd {
-                    MENU_CAP_2700 => 2700,
-                    MENU_CAP_2900 => 2900,
-                    MENU_CAP_3100 => 3100,
-                    MENU_CAP_3400 => 3400,
-                    _ => 3800,
-                };
+            MENU_CAP_0 | MENU_CAP_1 | MENU_CAP_2 | MENU_CAP_3 | MENU_CAP_4 => {
+                let idx = (cmd - MENU_CAP_0) as usize;
                 if let Ok(mut e) = self.engine.lock() {
+                    let mhz = e.cpu_scale().presets[idx.min(4)].0;
                     e.set_target_mhz(mhz);
                 }
                 self.sync_overlay_now(true);
@@ -260,6 +259,15 @@ impl AppController {
 }
 
 fn main() {
+    // 0. Standalone crash-safe rollback CLI (`frameguardia.exe --restore`)
+    if std::env::args().any(|a| a.eq_ignore_ascii_case("--restore")) {
+        let mut pm = power::PowerManager::new();
+        let _ = journal::SessionJournal::recover_if_present(&mut pm);
+        let _ = pm.restore_previous();
+        let _ = pm.set_timer_resolution_boost(false);
+        return;
+    }
+
     // 1. Per-monitor DPI awareness
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -327,6 +335,7 @@ fn main() {
         crosshair: CrosshairOverlay::new(),
         dash_hwnd: std::ptr::null_mut(),
         raw_input_active: false,
+        xhair_hide_on_ads: false,
     });
     let ctrl_ptr = Box::into_raw(ctrl);
 
@@ -447,8 +456,10 @@ fn main() {
     }
 }
 
-fn handle_raw_input(lparam: LPARAM) {
-    if !fps::wants_input_timestamp() {
+fn handle_raw_input(app: &mut AppController, lparam: LPARAM) {
+    let want_fps = fps::wants_input_timestamp();
+    let want_ads = app.xhair_hide_on_ads;
+    if !want_fps && !want_ads {
         return;
     }
     let mut raw: RAWINPUT = unsafe { std::mem::zeroed() };
@@ -468,11 +479,18 @@ fn handle_raw_input(lparam: LPARAM) {
     let kind = raw.header.dwType;
     if kind == RIM_TYPEMOUSE {
         let flags = unsafe { raw.data.mouse.Anonymous.Anonymous.usButtonFlags as u32 };
+        if want_ads {
+            if (flags & RI_MOUSE_RIGHT_BUTTON_DOWN) != 0 {
+                app.crosshair.set_ads_hidden(true);
+            } else if (flags & RI_MOUSE_RIGHT_BUTTON_UP) != 0 {
+                app.crosshair.set_ads_hidden(false);
+            }
+        }
         // Track mouse button clicks (ignores 4K-8K Hz motion flood -> near-zero CPU!)
-        if (flags & (RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN)) != 0 {
+        if want_fps && (flags & (RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN)) != 0 {
             fps::record_input_event_qpc();
         }
-    } else if kind == RIM_TYPEKEYBOARD {
+    } else if kind == RIM_TYPEKEYBOARD && want_fps {
         let msg = unsafe { raw.data.keyboard.Message };
         if msg == WM_KEYDOWN {
             fps::record_input_event_qpc();
@@ -505,7 +523,7 @@ unsafe extern "system" fn host_wnd_proc(
 
     match msg {
         WM_INPUT => {
-            handle_raw_input(lparam);
+            handle_raw_input(app, lparam);
             0
         }
         WM_ENGINE_TICK => {
@@ -517,12 +535,27 @@ unsafe extern "system" fn host_wnd_proc(
             if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
                 app.open_or_focus_dashboard();
             } else if ev == WM_RBUTTONUP {
-                let (gaming, ov, xh) = app
+                let (gaming, ov, xh, presets) = app
                     .engine
                     .lock()
-                    .map(|e| (e.gaming_mode_active, e.should_show_overlay(), e.should_show_crosshair()))
-                    .unwrap_or((false, false, false));
-                if let Some(cmd) = app.tray.as_ref().and_then(|t| t.show_context_menu(gaming, ov, xh))
+                    .map(|e| {
+                        (
+                            e.gaming_mode_active,
+                            e.should_show_overlay(),
+                            e.should_show_crosshair(),
+                            e.cpu_scale().presets,
+                        )
+                    })
+                    .unwrap_or((
+                        false,
+                        false,
+                        false,
+                        power::cpu_ceiling_scale(2800).presets,
+                    ));
+                if let Some(cmd) = app
+                    .tray
+                    .as_ref()
+                    .and_then(|t| t.show_context_menu(gaming, ov, xh, &presets))
                 {
                     app.handle_tray_menu_cmd(cmd);
                 }

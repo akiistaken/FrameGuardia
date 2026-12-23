@@ -7,7 +7,8 @@ use crate::config::{
 };
 use crate::crosshair::{self, DecodedPng};
 use crate::engine::{format_mhz, FrameGuardiaEngine, ToastPayload};
-use crate::system::RunningAppInfo;
+use crate::sessions::SessionDiff;
+use crate::system::{HealthStatus, RunningAppInfo};
 use crate::theme::{self, Color, CROSSHAIR_COLOR_PRESETS, OVERLAY_ACCENT_PRESETS};
 use crate::tray::load_app_icon;
 use crate::updater::{
@@ -55,6 +56,7 @@ const EN_CHANGE: u16 = 0x0300;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Overview,
+    Sessions,
     Games,
     Hogs,
     Overlay,
@@ -95,6 +97,7 @@ enum Action {
     ToggleAutoDetectLib,
     ToggleGameEnabled(String),
     CycleGameCap(String),
+    CycleGameCoreMode(String),
     DeleteGame(String),
     AddHogSubmit,
     RemoveHog(String),
@@ -164,6 +167,16 @@ enum Action {
     XhairBrowsePng,
     XhairClearPng,
     XhairStepPngSize(i32),
+    XhairToggleHideOnAds,
+    XhairCycleMonitor,
+    // Sessions & A/B Compare
+    SessionPickA(usize),
+    SessionPickB(usize),
+    SessionSaveSnapshot,
+    SessionClearAll,
+    // Safe Windows Gaming Health Audit
+    HealthToggle(&'static str),
+    HealthRefresh,
 }
 
 struct HitRegion {
@@ -185,10 +198,13 @@ pub struct DashboardWindow {
     picker_procs: Vec<RunningAppInfo>,
     scroll_games: i32,
     scroll_logs: i32,
+    scroll_sessions: i32,
     scroll_picker: i32,
     scroll_overlay: i32,
     scroll_automation: i32,
     scroll_settings: i32,
+    compare_a_idx: Option<usize>,
+    compare_b_idx: Option<usize>,
     width: i32,
     height: i32,
     hits: Vec<HitRegion>,
@@ -242,10 +258,13 @@ impl DashboardWindow {
             picker_procs: Vec::new(),
             scroll_games: 0,
             scroll_logs: 0,
+            scroll_sessions: 0,
             scroll_picker: 0,
             scroll_overlay: 0,
             scroll_automation: 0,
             scroll_settings: 0,
+            compare_a_idx: None,
+            compare_b_idx: None,
             width: w,
             height: h,
             hits: Vec::with_capacity(96),
@@ -268,7 +287,7 @@ impl DashboardWindow {
 
         let ptr = Box::into_raw(state);
         let class_w = to_wide(DASH_CLASS);
-        let title_w = to_wide("FrameGuardia v0.3.0 (Beta) — Universal Thermal & Bottleneck Controller");
+        let title_w = to_wide("FrameGuardia v1.0.0 — Universal Thermal & Bottleneck Controller");
 
         let hwnd = unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
@@ -469,6 +488,7 @@ impl DashboardWindow {
         let content = Rect::new(main_x + 18, 54 + 14, main_w - 36, self.height - 54 - 30);
         match self.active_tab {
             Tab::Overview => self.paint_overview(&mut surf, &eng, content, prev_hover_rect),
+            Tab::Sessions => self.paint_sessions(&mut surf, &eng, content, prev_hover_rect),
             Tab::Games => self.paint_games(&mut surf, &eng, content, prev_hover_rect),
             Tab::Hogs => self.paint_hogs(&mut surf, &eng, content, prev_hover_rect),
             Tab::Overlay => self.paint_overlay_tab(&mut surf, &eng, content, prev_hover_rect),
@@ -548,9 +568,10 @@ impl DashboardWindow {
             Align::Left,
         );
 
-        // 6 Nav Items
+        // 7 Nav Items
         let nav_items: &[(Tab, &str, Option<usize>)] = &[
             (Tab::Overview, "Overview", None),
+            (Tab::Sessions, "Sessions & A/B", Some(eng.sessions.records.len())),
             (Tab::Games, "Games", Some(eng.config.games.len())),
             (Tab::Hogs, "Background Hogs", Some(eng.config.background_hogs.len())),
             (Tab::Overlay, "Overlay", None),
@@ -782,12 +803,13 @@ impl DashboardWindow {
         self.push_hit(Rect::new(x, 0, w - 80, 54), Action::DragWindow, false);
 
         let (title, tag) = match self.active_tab {
-            Tab::Overview => ("Overview", "v0.3.0-beta · RUST"),
-            Tab::Games => ("Game Profiles", "v0.3.0-beta · PROFILES"),
-            Tab::Hogs => ("Background CPU Hogs", "v0.3.0-beta · PRIORITY GUARD"),
-            Tab::Overlay => ("Performance Overlay", "v0.3.0-beta · HUD & CROSSHAIR"),
-            Tab::Automation => ("Automation & Core Engine", "v0.3.0-beta · ENGINE"),
-            Tab::Settings => ("Settings & Updates", "v0.3.0-beta · SYSTEM"),
+            Tab::Overview => ("Overview", "v1.0.0 · RUST"),
+            Tab::Sessions => ("Sessions & A/B Compare", "v1.0.0 · BENCHMARK"),
+            Tab::Games => ("Game Profiles", "v1.0.0 · PROFILES"),
+            Tab::Hogs => ("Background CPU Hogs", "v1.0.0 · PRIORITY GUARD"),
+            Tab::Overlay => ("Performance Overlay", "v1.0.0 · HUD & CROSSHAIR"),
+            Tab::Automation => ("Automation, Cores & Health", "v1.0.0 · ENGINE"),
+            Tab::Settings => ("Settings & Updates", "v1.0.0 · SYSTEM"),
         };
 
         surf.draw_text(
@@ -1077,12 +1099,19 @@ impl DashboardWindow {
         );
 
         let gpu_card = Rect::new(col2_x, cpu_card.bottom() + gap, col_w, half_h2);
-        if t.gpu_available {
+        if t.gpu_available && t.gpu_temp_available {
             let gpu_hot = t.gpu_temp_c >= eng.config.gpu_hot_threshold_c;
             let gpu_warm = t.gpu_temp_c >= 75;
             let g_tone = if gpu_hot { theme::RED } else if gpu_warm { theme::AMBER } else { theme::CYAN };
             let g_st = if gpu_hot { ("Hot", theme::RED) } else if gpu_warm { ("Warm", theme::AMBER) } else { ("Optimal", theme::EMERALD_BRIGHT) };
             let g_frac = ((t.gpu_temp_c as f32 - 20.0) / 75.0).clamp(0.06, 1.0);
+            let sub = if t.gpu_clock_mhz > 0 && t.gpu_power_w > 0.1 {
+                format!("{} MHz · {:.0}W · {}", t.gpu_clock_mhz, t.gpu_power_w, hw.gpu_backend)
+            } else if t.gpu_clock_mhz > 0 {
+                format!("{} MHz · {}", t.gpu_clock_mhz, hw.gpu_backend)
+            } else {
+                format!("{} · {} MB VRAM", hw.gpu_backend, t.gpu_vram_used_mb)
+            };
             paint_gauge_card(
                 surf,
                 &self.fonts,
@@ -1094,7 +1123,24 @@ impl DashboardWindow {
                 "Celsius",
                 g_frac,
                 g_tone,
-                &format!("{} MHz · {:.0}W", t.gpu_clock_mhz, t.gpu_power_w),
+                &sub,
+                t.gpu_util_pct as i32,
+                theme::VIOLET,
+            );
+        } else if t.gpu_available {
+            let g_frac = (t.gpu_util_pct as f32 / 100.0).clamp(0.04, 1.0);
+            paint_gauge_card(
+                surf,
+                &self.fonts,
+                gpu_card,
+                "GPU Telemetry",
+                &hw.gpu_name,
+                (&hw.gpu_backend, theme::CYAN),
+                &format!("{}%", t.gpu_util_pct),
+                "3D Load",
+                g_frac,
+                theme::CYAN,
+                &format!("VRAM {} / {} MB", t.gpu_vram_used_mb, hw.gpu_vram_mb),
                 t.gpu_util_pct as i32,
                 theme::VIOLET,
             );
@@ -1107,10 +1153,10 @@ impl DashboardWindow {
                 &hw.gpu_name,
                 ("Unavailable", theme::DOT_MUTED),
                 "N/A",
-                "NVML",
+                &hw.gpu_backend,
                 0.0,
                 theme::CYAN,
-                "No NVIDIA GPU detected",
+                "No hardware GPU sensor active",
                 0,
                 theme::VIOLET,
             );
@@ -1257,15 +1303,17 @@ impl DashboardWindow {
             Align::Center,
         );
 
-        // Custom interactive slider (2400..=3800)
+        // CPU-aware interactive slider (auto-scaled to detected laptop/desktop clock range)
+        let scale = eng.cpu_scale();
         let slider_hit = Rect::new(ctrl.x + 16, ctrl.y + 72, ctrl.w - 32, 26);
         let track = Rect::new(slider_hit.x, slider_hit.y + 10, slider_hit.w, 6);
-        let clamped_v = if cur_mhz == 0 || cur_mhz >= 3800 {
-            3800
+        let clamped_v = if cur_mhz == 0 || cur_mhz >= scale.max_slider_mhz {
+            scale.max_slider_mhz
         } else {
-            cur_mhz.clamp(2400, 3800)
+            cur_mhz.clamp(scale.min_mhz, scale.max_slider_mhz)
         };
-        let frac = ((clamped_v - 2400) as f32 / 1400.0).clamp(0.0, 1.0);
+        let span = (scale.max_slider_mhz - scale.min_mhz).max(400) as f32;
+        let frac = ((clamped_v - scale.min_mhz) as f32 / span).clamp(0.0, 1.0);
         let fill_w = ((track.w as f32) * frac).round() as i32;
         surf.fill_rounded_rect(track, 3.0, theme::BG_TRACK, None);
         if fill_w > 4 {
@@ -1283,20 +1331,19 @@ impl DashboardWindow {
         surf.fill_circle(thumb_x, thumb_y, 4.0, theme::BG_WINDOW);
         self.push_hit(slider_hit, Action::SliderTrack(slider_hit), true);
 
-        // 5 Preset Buttons
-        let presets: &[(u32, &str, &str)] = &[
-            (2700, "Ultra-Cool", "2700"),
-            (2900, "Cool", "2900"),
-            (3100, "Balanced ★", "3100"),
-            (3400, "Turbo", "3400"),
-            (3800, "Uncapped", "Max"),
-        ];
+        // 5 CPU-Aware Dynamic Preset Buttons
         let p_gap = 8;
         let p_w = (ctrl.w - 32 - p_gap * 4) / 5;
         let p_y = ctrl.bottom() - 62;
-        for (i, &(mhz, lbl, val)) in presets.iter().enumerate() {
+        for (i, &(mhz, lbl)) in scale.presets.iter().enumerate() {
+            let val = if mhz == 0 {
+                "Max".to_string()
+            } else {
+                mhz.to_string()
+            };
             let pr = Rect::new(ctrl.x + 16 + i as i32 * (p_w + p_gap), p_y, p_w, 46);
-            let sel = eng.config.target_cpu_mhz == mhz || (mhz == 3800 && eng.config.target_cpu_mhz == 0);
+            let sel = eng.config.target_cpu_mhz == mhz
+                || (mhz == 0 && eng.config.target_cpu_mhz >= scale.max_slider_mhz);
             let hov = hover_match(hover, pr);
             surf.fill_rounded_rect(
                 pr,
@@ -1318,7 +1365,7 @@ impl DashboardWindow {
                 Align::Center,
             );
             surf.draw_text(
-                val,
+                &val,
                 Rect::new(pr.x + 4, pr.y + 23, pr.w - 8, 16),
                 self.fonts.mono_11,
                 theme::TEXT_SECONDARY,
@@ -1483,11 +1530,26 @@ impl DashboardWindow {
                 );
                 surf.draw_text(
                     &exes_str,
-                    Rect::new(r.x + 28, r.y + 29, r.w - 280, 16),
+                    Rect::new(r.x + 28, r.y + 29, (r.w - 384).max(80), 16),
                     self.fonts.mono_11,
                     theme::TEXT_MUTED,
                     Align::Left,
                 );
+
+                // Per-game CPU Sets / Core Mode cycler pill
+                let core_txt = format!("Cores: {}", g.core_mode.label());
+                let core_r = Rect::new(r.right() - 332, r.y + 14, 114, 26);
+                let hov_cm = hover_match(hover, core_r);
+                surf.fill_rounded_rect(
+                    core_r,
+                    7.0,
+                    if hov_cm { theme::BG_PILL_HOVER } else { theme::BG_PILL },
+                    Some(theme::BORDER_STRONG),
+                );
+                surf.draw_text(&core_txt, core_r, self.fonts.sans_11_bold, theme::CYAN, Align::Center);
+                if core_r.y >= list.y && core_r.bottom() <= list.bottom() {
+                    self.push_hit(core_r, Action::CycleGameCoreMode(g.id.clone()), true);
+                }
 
                 // Per-game CPU cap cycler pill
                 let cap_txt = g
@@ -1837,11 +1899,14 @@ impl DashboardWindow {
         );
         y = c1.bottom() + 12;
 
-        // --- Card 2: Displayed Metrics (19 toggleable stats in 2 columns) ---
-        let metrics_meta: [(u8, &str, bool); 19] = [
+        // --- Card 2: Displayed Metrics (22 toggleable stats in 2 columns) ---
+        let metrics_meta: [(u8, &str, bool); 22] = [
             (0, "Framerate / FPS (ETW, Admin)", ov.metrics.fps),
             (14, "1% Low FPS (Stutter Monitor)", ov.metrics.fps_1_low),
+            (19, "0.1% Low FPS (Deep Micro-Stutter)", ov.metrics.fps_0_1_low),
             (15, "Frametime (ms)", ov.metrics.frametime),
+            (20, "Frametime Sparkline Graph (Live)", ov.metrics.frametime_graph),
+            (21, "PresentMode Flip Badge (iFLIP/cFLIP)", ov.metrics.present_mode),
             (16, "Render Latency (ms, GPU Queue)", ov.metrics.render_latency),
             (17, "Input Latency (ms, Click-to-Frame)", ov.metrics.input_latency),
             (18, "Network Ping (ms, 1.1.1.1 ICMP)", ov.metrics.network_ping),
@@ -2263,13 +2328,25 @@ impl DashboardWindow {
                 hover,
             );
 
-            // Toggle pills: Center Dot & Black Outline
-            let b_dot = Rect::new(bot_card.x + 16, bot_card.y + 160, 150, 28);
-            let b_out = Rect::new(b_dot.right() + 10, bot_card.y + 160, 150, 28);
+            // Toggle pills: Center Dot, Black Outline, Hide on ADS (RMB), and Monitor Selector
+            let b_dot = Rect::new(bot_card.x + 16, bot_card.y + 160, 126, 28);
+            let b_out = Rect::new(b_dot.right() + 8, bot_card.y + 160, 126, 28);
+            let b_ads = Rect::new(b_out.right() + 8, bot_card.y + 160, 168, 28);
+            let mon_cnt = crosshair::monitor_count();
+            let mon_lbl = if xh.monitor_index == 0 {
+                format!("Display: 1/{mon_cnt} (Primary)")
+            } else {
+                format!("Display: {}/{mon_cnt}", xh.monitor_index + 1)
+            };
+            let b_mon = Rect::new(b_ads.right() + 8, bot_card.y + 160, 174, 28);
             draw_seg_pill(surf, &self.fonts, b_dot, "Center Dot", xh.center_dot, hover_match(hover, b_dot));
             draw_seg_pill(surf, &self.fonts, b_out, "Black Outline", xh.outline, hover_match(hover, b_out));
+            draw_seg_pill(surf, &self.fonts, b_ads, "Hide on ADS (RMB)", xh.hide_on_ads, hover_match(hover, b_ads));
+            draw_seg_pill(surf, &self.fonts, b_mon, &mon_lbl, xh.monitor_index > 0, hover_match(hover, b_mon));
             self.push_hit(b_dot, Action::XhairToggleDot, true);
             self.push_hit(b_out, Action::XhairToggleOutline, true);
+            self.push_hit(b_ads, Action::XhairToggleHideOnAds, true);
+            self.push_hit(b_mon, Action::XhairCycleMonitor, true);
 
             // 6 High-Contrast Esports Color Swatches
             surf.draw_text("Color", Rect::new(bot_card.x + 16, bot_card.y + 206, 68, 28), self.fonts.sans_12_semi, theme::TEXT_PRIMARY, Align::Left);
@@ -2379,8 +2456,8 @@ impl DashboardWindow {
                 Action::ToggleEcoQos,
             ),
             (
-                "Pin Non-Protected Games to P-Cores Only (Hybrid CPU Affinity)",
-                "Sets explicit P-Core CPU affinity mask on hybrid CPUs when handle access is permitted",
+                "Steer Games to P-Cores / AMD 3D V-Cache CCD (Windows CPU Sets)",
+                "Uses Windows SetProcessDefaultCpuSets for Intel Hybrid P-Cores & AMD X3D V-Cache CCDs",
                 cfg.pcore_pin_game,
                 Action::TogglePCorePin,
             ),
@@ -2510,7 +2587,368 @@ impl DashboardWindow {
             }
             ry += row_h;
         }
+        y = c1.bottom() + 12;
 
+        // Card 3: Safe Windows Gaming Health Audit (Zero Sketchy Tweaks)
+        let audit_items = &eng.health_audit;
+        let c2_h = 38 + (audit_items.len() as i32) * 46 + 8;
+        let c2 = Rect::new(scroll_area.x, y, scroll_area.w, c2_h);
+        surf.fill_rounded_rect(c2, theme::RADIUS_CARD, theme::BG_CARD, Some(theme::BORDER));
+        surf.draw_text(
+            "WINDOWS GAMING HEALTH AUDIT (SAFE · REVERSIBLE)",
+            Rect::new(c2.x + 15, c2.y + 11, 380, 15),
+            self.fonts.sans_11_bold,
+            theme::CYAN,
+            Align::Left,
+        );
+        let rescan_r = Rect::new(c2.right() - 88, c2.y + 7, 74, 22);
+        draw_seg_pill(
+            surf,
+            &self.fonts,
+            rescan_r,
+            "Re-scan",
+            false,
+            hover_match(hover, rescan_r),
+        );
+        if rescan_r.y >= scroll_area.y && rescan_r.bottom() <= scroll_area.bottom() {
+            self.push_hit(rescan_r, Action::HealthRefresh, true);
+        }
+
+        let mut ay = c2.y + 34;
+        for (i, item) in audit_items.iter().enumerate() {
+            if i > 0 {
+                surf.fill_rect(Rect::new(c2.x + 15, ay, c2.w - 30, 1), theme::BORDER);
+            }
+            let (badge_txt, badge_col) = match item.status {
+                HealthStatus::Optimal => ("OPTIMAL", theme::EMERALD_BRIGHT),
+                HealthStatus::Info => ("INFO", theme::CYAN),
+                HealthStatus::Warning => ("CHECK", theme::AMBER),
+            };
+            surf.fill_circle((c2.x + 22) as f32, (ay + 15) as f32, 3.5, badge_col);
+            surf.draw_text(
+                item.title,
+                Rect::new(c2.x + 34, ay + 5, c2.w - 230, 18),
+                self.fonts.sans_12_semi,
+                theme::TEXT_PRIMARY,
+                Align::Left,
+            );
+            surf.draw_text(
+                &item.detail,
+                Rect::new(c2.x + 34, ay + 23, c2.w - 230, 16),
+                self.fonts.sans_11,
+                theme::TEXT_SECONDARY,
+                Align::Left,
+            );
+
+            let br_status = Rect::new(c2.right() - 82, ay + 12, 68, 22);
+            surf.fill_rounded_rect(
+                br_status,
+                6.0,
+                badge_col.with_alpha(26),
+                Some(badge_col.with_alpha(96)),
+            );
+            surf.draw_text(
+                badge_txt,
+                br_status,
+                self.fonts.sans_11_bold,
+                badge_col,
+                Align::Center,
+            );
+
+            if let Some(lbl) = item.toggle_label {
+                let act_r = Rect::new(br_status.x - 96, ay + 11, 88, 24);
+                let hov = hover_match(hover, act_r);
+                surf.fill_rounded_rect(
+                    act_r,
+                    7.0,
+                    if hov { theme::BG_PILL_HOVER } else { theme::BG_PILL },
+                    Some(theme::BORDER_STRONG),
+                );
+                surf.draw_text(
+                    lbl,
+                    act_r,
+                    self.fonts.sans_11_bold,
+                    theme::TEXT_PRIMARY,
+                    Align::Center,
+                );
+                if act_r.y >= scroll_area.y && act_r.bottom() <= scroll_area.bottom() {
+                    self.push_hit(act_r, Action::HealthToggle(item.id), true);
+                }
+            }
+            ay += 46;
+        }
+
+        surf.pop_clip(prev_c);
+    }
+
+    fn paint_sessions(
+        &mut self,
+        surf: &mut Surface,
+        eng: &FrameGuardiaEngine,
+        area: Rect,
+        hover: Option<Rect>,
+    ) {
+        let recs = &eng.sessions.records;
+        if self.compare_a_idx.map(|i| i >= recs.len()).unwrap_or(false) {
+            self.compare_a_idx = None;
+        }
+        if self.compare_b_idx.map(|i| i >= recs.len()).unwrap_or(false) {
+            self.compare_b_idx = None;
+        }
+        if self.compare_a_idx.is_none() && recs.len() >= 2 {
+            self.compare_a_idx = Some(1);
+            self.compare_b_idx = Some(0);
+        }
+
+        surf.draw_text(
+            "Automatic per-session ETW & thermal history — pick any two runs (A vs B) to prove FPS & thermal gains.",
+            Rect::new(area.x, area.y + 4, area.w - 250, 18),
+            self.fonts.sans_12,
+            theme::TEXT_SECONDARY,
+            Align::Left,
+        );
+        let btn_snap = Rect::new(area.right() - 236, area.y, 132, 26);
+        let btn_clr = Rect::new(area.right() - 96, area.y, 96, 26);
+        draw_seg_pill(
+            surf,
+            &self.fonts,
+            btn_snap,
+            "Save Snapshot",
+            eng.last_snapshot.active_game.is_some(),
+            hover_match(hover, btn_snap),
+        );
+        draw_seg_pill(
+            surf,
+            &self.fonts,
+            btn_clr,
+            "Clear All",
+            false,
+            hover_match(hover, btn_clr),
+        );
+        self.push_hit(btn_snap, Action::SessionSaveSnapshot, true);
+        self.push_hit(btn_clr, Action::SessionClearAll, true);
+
+        // Card 1: A/B Benchmark Comparator
+        let ab_r = Rect::new(area.x, area.y + 34, area.w, 132);
+        surf.fill_rounded_rect(ab_r, theme::RADIUS_CARD, theme::BG_CARD, Some(theme::BORDER_EMERALD));
+        surf.draw_text(
+            "A / B SESSION COMPARATOR (B RELATIVE TO BASELINE A)",
+            Rect::new(ab_r.x + 15, ab_r.y + 11, ab_r.w - 30, 15),
+            self.fonts.sans_11_bold,
+            theme::EMERALD_BRIGHT,
+            Align::Left,
+        );
+
+        if let (Some(ia), Some(ib)) = (self.compare_a_idx, self.compare_b_idx) {
+            if let (Some(a), Some(b)) = (recs.get(ia), recs.get(ib)) {
+                let d = SessionDiff::compare(a, b);
+                let hdr = format!(
+                    "A: {} ({} · {})   vs   B: {} ({} · {})",
+                    a.game_name,
+                    if a.optimized { "FrameGuardia" } else { "Stock" },
+                    a.timestamp_label,
+                    b.game_name,
+                    if b.optimized { "FrameGuardia" } else { "Stock" },
+                    b.timestamp_label,
+                );
+                surf.draw_text(
+                    &hdr,
+                    Rect::new(ab_r.x + 15, ab_r.y + 30, ab_r.w - 30, 18),
+                    self.fonts.sans_12_semi,
+                    theme::TEXT_PRIMARY,
+                    Align::Left,
+                );
+
+                let tiles: [(&str, String, Color); 6] = [
+                    (
+                        "Avg FPS",
+                        d.fps_delta_pct
+                            .map(|p| format!("{:+.1}%", p))
+                            .unwrap_or_else(|| "--".into()),
+                        match d.fps_delta_pct {
+                            Some(p) if p >= 0.5 => theme::EMERALD_BRIGHT,
+                            Some(p) if p <= -0.5 => theme::RED,
+                            _ => theme::TEXT_SECONDARY,
+                        },
+                    ),
+                    (
+                        "1% Low",
+                        d.low1_delta_pct
+                            .map(|p| format!("{:+.1}%", p))
+                            .unwrap_or_else(|| "--".into()),
+                        match d.low1_delta_pct {
+                            Some(p) if p >= 0.5 => theme::EMERALD_BRIGHT,
+                            Some(p) if p <= -0.5 => theme::RED,
+                            _ => theme::TEXT_SECONDARY,
+                        },
+                    ),
+                    (
+                        "0.1% Low",
+                        d.low01_delta_pct
+                            .map(|p| format!("{:+.1}%", p))
+                            .unwrap_or_else(|| "--".into()),
+                        match d.low01_delta_pct {
+                            Some(p) if p >= 0.5 => theme::EMERALD_BRIGHT,
+                            Some(p) if p <= -0.5 => theme::RED,
+                            _ => theme::TEXT_SECONDARY,
+                        },
+                    ),
+                    (
+                        "Frametime",
+                        d.ft_delta_ms
+                            .map(|m| format!("{:+.1} ms", m))
+                            .unwrap_or_else(|| "--".into()),
+                        match d.ft_delta_ms {
+                            Some(m) if m <= -0.2 => theme::EMERALD_BRIGHT,
+                            Some(m) if m >= 0.2 => theme::RED,
+                            _ => theme::TEXT_SECONDARY,
+                        },
+                    ),
+                    (
+                        "Peak GPU",
+                        if a.peak_gpu_temp_c > 0 && b.peak_gpu_temp_c > 0 {
+                            format!("{:+}°C", d.temp_delta_c)
+                        } else {
+                            "--".into()
+                        },
+                        if d.temp_delta_c < 0 {
+                            theme::EMERALD_BRIGHT
+                        } else if d.temp_delta_c > 0 {
+                            theme::AMBER
+                        } else {
+                            theme::TEXT_SECONDARY
+                        },
+                    ),
+                    (
+                        "Stutters",
+                        format!("{:+}", d.stutter_delta),
+                        if d.stutter_delta < 0 {
+                            theme::EMERALD_BRIGHT
+                        } else if d.stutter_delta > 0 {
+                            theme::RED
+                        } else {
+                            theme::TEXT_SECONDARY
+                        },
+                    ),
+                ];
+
+                let gap = 8;
+                let tw = (ab_r.w - 30 - gap * 5) / 6;
+                for (k, (lbl, val, col)) in tiles.iter().enumerate() {
+                    let tr = Rect::new(ab_r.x + 15 + k as i32 * (tw + gap), ab_r.y + 56, tw, 60);
+                    surf.fill_rounded_rect(tr, 8.0, theme::BG_INSET, Some(theme::BORDER));
+                    surf.draw_text(
+                        lbl,
+                        Rect::new(tr.x + 6, tr.y + 8, tr.w - 12, 14),
+                        self.fonts.sans_11,
+                        theme::TEXT_MUTED,
+                        Align::Center,
+                    );
+                    surf.draw_text(
+                        val,
+                        Rect::new(tr.x + 6, tr.y + 26, tr.w - 12, 24),
+                        self.fonts.sans_14_bold,
+                        *col,
+                        Align::Center,
+                    );
+                }
+            }
+        } else {
+            surf.draw_text(
+                "Play at least two sessions (≥ 15s each) — or click [A] and [B] below — to compare Stock vs. FrameGuardia.",
+                Rect::new(ab_r.x + 15, ab_r.y + 54, ab_r.w - 30, 22),
+                self.fonts.sans_12,
+                theme::TEXT_MUTED,
+                Align::Left,
+            );
+        }
+
+        // Card 2: Recorded Sessions List
+        let list_r = Rect::new(area.x, ab_r.bottom() + 12, area.w, area.bottom() - ab_r.bottom() - 12);
+        surf.fill_rounded_rect(list_r, theme::RADIUS_CARD, theme::BG_CARD, Some(theme::BORDER));
+        surf.draw_text(
+            &format!("RECORDED GAMING SESSIONS ({})", recs.len()),
+            Rect::new(list_r.x + 15, list_r.y + 11, 280, 15),
+            self.fonts.sans_11_bold,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+
+        let body = Rect::new(list_r.x + 10, list_r.y + 34, list_r.w - 20, list_r.h - 42);
+        let prev_c = surf.push_clip(body);
+        if recs.is_empty() {
+            surf.draw_text(
+                "No sessions recorded yet. Launch any detected game for 15+ seconds and FrameGuardia will log your FPS, 1%/0.1% lows, PresentMode, and peak GPU temp automatically.",
+                Rect::new(body.x + 8, body.y + 16, body.w - 16, 40),
+                self.fonts.sans_12,
+                theme::TEXT_MUTED,
+                Align::Left,
+            );
+        } else {
+            let row_h = 56;
+            let mut y = body.y - self.scroll_sessions;
+            for (i, rec) in recs.iter().enumerate() {
+                let r = Rect::new(body.x, y, body.w, row_h - 6);
+                if r.bottom() >= body.y && r.y <= body.bottom() {
+                    let is_a = self.compare_a_idx == Some(i);
+                    let is_b = self.compare_b_idx == Some(i);
+                    let brd = if is_b {
+                        theme::BORDER_EMERALD
+                    } else if is_a {
+                        theme::CYAN.with_alpha(120)
+                    } else {
+                        theme::BORDER
+                    };
+                    surf.fill_rounded_rect(r, 9.0, theme::BG_INSET, Some(brd));
+
+                    let mode_col = if rec.optimized { theme::EMERALD_BRIGHT } else { theme::AMBER };
+                    surf.fill_circle((r.x + 14) as f32, (r.y + 16) as f32, 3.5, mode_col);
+                    surf.draw_text(
+                        &format!(
+                            "{}  ·  {}  ·  {}",
+                            rec.game_name,
+                            fmt_duration(rec.duration_secs),
+                            rec.timestamp_label
+                        ),
+                        Rect::new(r.x + 24, r.y + 6, r.w - 150, 18),
+                        self.fonts.sans_12_semi,
+                        theme::TEXT_PRIMARY,
+                        Align::Left,
+                    );
+
+                    let fps_part = if rec.avg_fps > 0.5 {
+                        format!(
+                            "Avg {:.0} FPS · 1%L {:.0} · 0.1%L {:.0} · {} stutters · {}",
+                            rec.avg_fps, rec.avg_1_low, rec.avg_0_1_low, rec.stutters, rec.present_mode
+                        )
+                    } else {
+                        format!("ETW inactive · Cap {}", format_mhz(rec.cpu_cap_mhz))
+                    };
+                    let therm_part = if rec.peak_gpu_temp_c > 0 {
+                        format!(" · Peak {}°C · {} steps", rec.peak_gpu_temp_c, rec.thermal_step_downs)
+                    } else {
+                        format!(" · Avg {} MHz", rec.avg_cpu_mhz)
+                    };
+                    surf.draw_text(
+                        &format!("{fps_part}{therm_part}"),
+                        Rect::new(r.x + 24, r.y + 26, r.w - 150, 16),
+                        self.fonts.mono_11,
+                        theme::TEXT_SECONDARY,
+                        Align::Left,
+                    );
+
+                    let ba = Rect::new(r.right() - 102, r.y + 12, 44, 26);
+                    let bb = Rect::new(r.right() - 52, r.y + 12, 44, 26);
+                    draw_seg_pill(surf, &self.fonts, ba, "A", is_a, hover_match(hover, ba));
+                    draw_seg_pill(surf, &self.fonts, bb, "B", is_b, hover_match(hover, bb));
+                    if ba.y >= body.y && ba.bottom() <= body.bottom() {
+                        self.push_hit(ba, Action::SessionPickA(i), true);
+                        self.push_hit(bb, Action::SessionPickB(i), true);
+                    }
+                }
+                y += row_h;
+            }
+        }
         surf.pop_clip(prev_c);
     }
 
@@ -3069,7 +3507,15 @@ impl DashboardWindow {
             }
             Action::SliderTrack(rect) => {
                 self.dragging_slider = Some(rect);
-                self.slider_preview_mhz = Some(slider_x_to_mhz(rect, x));
+                let (min_m, max_m) = self
+                    .engine
+                    .lock()
+                    .map(|e| {
+                        let s = e.cpu_scale();
+                        (s.min_mhz, s.max_slider_mhz)
+                    })
+                    .unwrap_or((2400, 3800));
+                self.slider_preview_mhz = Some(slider_x_to_mhz(rect, x, min_m, max_m));
                 unsafe {
                     SetCapture(self.hwnd);
                 }
@@ -3147,6 +3593,12 @@ impl DashboardWindow {
             Action::CycleGameCap(id) => {
                 if let Ok(mut eng) = self.engine.lock() {
                     eng.cycle_game_cap(&id);
+                }
+                self.repaint();
+            }
+            Action::CycleGameCoreMode(id) => {
+                if let Ok(mut eng) = self.engine.lock() {
+                    eng.cycle_game_core_mode(&id);
                 }
                 self.repaint();
             }
@@ -3370,7 +3822,8 @@ impl DashboardWindow {
                                 o.layout = OverlayLayout::CompactPill;
                                 o.bg_opacity = 0;
                                 o.show_border = false;
-                                m.fps = true; m.fps_1_low = true; m.frametime = false;
+                                m.fps = true; m.fps_1_low = true; m.fps_0_1_low = false;
+                                m.frametime = false; m.frametime_graph = false; m.present_mode = false;
                                 m.render_latency = false; m.input_latency = true; m.network_ping = true;
                                 m.cpu_mhz = false; m.cpu_pct = false; m.cpu_cap = false;
                                 m.gpu_temp = true; m.gpu_util = false; m.gpu_clock = false;
@@ -3382,7 +3835,8 @@ impl DashboardWindow {
                                 o.layout = OverlayLayout::HorizontalBar;
                                 o.bg_opacity = 78;
                                 o.show_border = true;
-                                m.fps = true; m.fps_1_low = true; m.frametime = true;
+                                m.fps = true; m.fps_1_low = true; m.fps_0_1_low = true;
+                                m.frametime = true; m.frametime_graph = true; m.present_mode = true;
                                 m.render_latency = true; m.input_latency = true; m.network_ping = true;
                                 m.cpu_mhz = true; m.cpu_pct = false; m.cpu_cap = false;
                                 m.gpu_temp = true; m.gpu_util = false; m.gpu_clock = false;
@@ -3394,7 +3848,8 @@ impl DashboardWindow {
                                 o.layout = OverlayLayout::VerticalHud;
                                 o.bg_opacity = 85;
                                 o.show_border = true;
-                                m.fps = true; m.fps_1_low = true; m.frametime = true;
+                                m.fps = true; m.fps_1_low = true; m.fps_0_1_low = true;
+                                m.frametime = true; m.frametime_graph = true; m.present_mode = true;
                                 m.render_latency = true; m.input_latency = true; m.network_ping = true;
                                 m.cpu_mhz = true; m.cpu_pct = true; m.cpu_cap = true;
                                 m.gpu_temp = true; m.gpu_util = true; m.gpu_clock = true;
@@ -3446,6 +3901,9 @@ impl DashboardWindow {
                             16 => m.render_latency = !m.render_latency,
                             17 => m.input_latency = !m.input_latency,
                             18 => m.network_ping = !m.network_ping,
+                            19 => m.fps_0_1_low = !m.fps_0_1_low,
+                            20 => m.frametime_graph = !m.frametime_graph,
+                            21 => m.present_mode = !m.present_mode,
                             _ => {}
                         }
                     });
@@ -3691,6 +4149,56 @@ impl DashboardWindow {
                 self.notify_overlay_sync();
                 self.repaint();
             }
+            Action::XhairToggleHideOnAds => {
+                if let Ok(mut eng) = self.engine.lock() {
+                    eng.update_crosshair(|c| c.hide_on_ads = !c.hide_on_ads);
+                }
+                self.notify_overlay_sync();
+                self.repaint();
+            }
+            Action::XhairCycleMonitor => {
+                let cnt = crosshair::monitor_count().max(1) as u8;
+                if let Ok(mut eng) = self.engine.lock() {
+                    eng.update_crosshair(|c| c.monitor_index = (c.monitor_index + 1) % cnt);
+                }
+                self.notify_overlay_sync();
+                self.repaint();
+            }
+            Action::SessionPickA(idx) => {
+                self.compare_a_idx = Some(idx);
+                self.repaint();
+            }
+            Action::SessionPickB(idx) => {
+                self.compare_b_idx = Some(idx);
+                self.repaint();
+            }
+            Action::SessionSaveSnapshot => {
+                if let Ok(mut eng) = self.engine.lock() {
+                    let _ = eng.save_current_session_snapshot();
+                }
+                self.repaint();
+            }
+            Action::SessionClearAll => {
+                if let Ok(mut eng) = self.engine.lock() {
+                    eng.clear_sessions();
+                }
+                self.compare_a_idx = None;
+                self.compare_b_idx = None;
+                self.scroll_sessions = 0;
+                self.repaint();
+            }
+            Action::HealthToggle(id) => {
+                if let Ok(mut eng) = self.engine.lock() {
+                    eng.toggle_health_item(id);
+                }
+                self.repaint();
+            }
+            Action::HealthRefresh => {
+                if let Ok(mut eng) = self.engine.lock() {
+                    eng.refresh_health_audit();
+                }
+                self.repaint();
+            }
         }
     }
 
@@ -3711,7 +4219,15 @@ impl DashboardWindow {
 
     fn handle_mouse_move(&mut self, x: i32, y: i32) {
         if let Some(rect) = self.dragging_slider {
-            let mhz = slider_x_to_mhz(rect, x);
+            let (min_m, max_m) = self
+                .engine
+                .lock()
+                .map(|e| {
+                    let s = e.cpu_scale();
+                    (s.min_mhz, s.max_slider_mhz)
+                })
+                .unwrap_or((2400, 3800));
+            let mhz = slider_x_to_mhz(rect, x, min_m, max_m);
             if self.slider_preview_mhz != Some(mhz) {
                 self.slider_preview_mhz = Some(mhz);
                 self.repaint();
@@ -3735,7 +4251,15 @@ impl DashboardWindow {
             unsafe {
                 ReleaseCapture();
             }
-            let mhz = slider_x_to_mhz(rect, x);
+            let (min_m, max_m) = self
+                .engine
+                .lock()
+                .map(|e| {
+                    let s = e.cpu_scale();
+                    (s.min_mhz, s.max_slider_mhz)
+                })
+                .unwrap_or((2400, 3800));
+            let mhz = slider_x_to_mhz(rect, x, min_m, max_m);
             self.slider_preview_mhz = None;
             if let Ok(mut eng) = self.engine.lock() {
                 eng.set_target_mhz(mhz);
@@ -3758,6 +4282,16 @@ impl DashboardWindow {
                 self.scroll_logs = (self.scroll_logs + step).clamp(0, 800);
                 self.repaint();
             }
+            Tab::Sessions => {
+                let cnt = self
+                    .engine
+                    .lock()
+                    .map(|e| e.sessions.records.len() as i32)
+                    .unwrap_or(0);
+                let max_s = (cnt * 56 - 300).max(0);
+                self.scroll_sessions = (self.scroll_sessions + step).clamp(0, max_s);
+                self.repaint();
+            }
             Tab::Games => {
                 let cnt = self.engine.lock().map(|e| e.config.games.len() as i32).unwrap_or(0);
                 let max_s = (cnt * 62 - 420).max(0);
@@ -3766,12 +4300,12 @@ impl DashboardWindow {
             }
             Tab::Overlay => {
                 if self.overlay_sub == OverlaySubTab::Hud {
-                    self.scroll_overlay = (self.scroll_overlay + step).clamp(0, 440);
+                    self.scroll_overlay = (self.scroll_overlay + step).clamp(0, 480);
                     self.repaint();
                 }
             }
             Tab::Automation => {
-                self.scroll_automation = (self.scroll_automation + step).clamp(0, 180);
+                self.scroll_automation = (self.scroll_automation + step).clamp(0, 520);
                 self.repaint();
             }
             Tab::Settings => {
@@ -4097,6 +4631,12 @@ fn draw_nav_icon(surf: &mut Surface, tab: Tab, x: i32, y: i32, col: Color) {
             surf.draw_line_aa((x + 6) as f32, (y + 12) as f32, (x + 6) as f32, (y + 14) as f32, 1.3, col);
             surf.draw_line_aa((x + 9) as f32, (y + 12) as f32, (x + 9) as f32, (y + 14) as f32, 1.3, col);
         }
+        Tab::Sessions => {
+            // Crisp bar-chart icon
+            surf.fill_rect(Rect::new(x + 2, y + 9, 3, 5), col);
+            surf.fill_rect(Rect::new(x + 6, y + 5, 3, 9), col);
+            surf.fill_rect(Rect::new(x + 10, y + 2, 3, 12), col);
+        }
         Tab::Overlay => {
             surf.fill_rounded_rect(Rect::new(x, y + 2, 15, 11), 2.5, Color::rgba(0, 0, 0, 0), Some(col));
             surf.fill_rect(Rect::new(x + 3, y + 5, 5, 2), col);
@@ -4138,11 +4678,13 @@ fn hover_match(hover: Option<Rect>, r: Rect) -> bool {
         .unwrap_or(false)
 }
 
-fn slider_x_to_mhz(track: Rect, x: i32) -> u32 {
+fn slider_x_to_mhz(track: Rect, x: i32, min_mhz: u32, max_mhz: u32) -> u32 {
     let frac = ((x - track.x) as f32 / track.w.max(1) as f32).clamp(0.0, 1.0);
-    let raw = 2400.0 + frac * 1400.0;
+    let span = (max_mhz.saturating_sub(min_mhz)).max(400) as f32;
+    let raw = min_mhz as f32 + frac * span;
     let snapped = ((raw / 100.0).round() as u32) * 100;
-    snapped.clamp(2400, 3800)
+    let v = snapped.clamp(min_mhz, max_mhz);
+    if v >= max_mhz { 0 } else { v }
 }
 
 fn clean_cpu_name(raw: &str) -> String {

@@ -1,0 +1,32 @@
+{
+    "version": "1.0.0",
+    "description": "Universal, anti-cheat-safe native Rust thermal, CPU Sets & ETW performance controller for PC gaming",
+    "homepage": "https://akiistaken.github.io/FrameGuardia/",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/akiistaken/FrameGuardia/releases/download/v1.0.0/FrameGuardia-Portable-1.0.0.zip",
+            "hash": "2a4769b61708229fa1e10728743c5c73ebf51c9cd8c436508a3122bb127dd36f"
+        }
+    },
+    "bin": "frameguardia.exe",
+    "shortcuts": [
+        [
+            "frameguardia.exe",
+            "FrameGuardia"
+        ]
+    ],
+    "checkver": {
+        "github": "https://github.com/akiistaken/FrameGuardia"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/akiistaken/FrameGuardia/releases/download/v$version/FrameGuardia-Portable-$version.zip",
+                "hash": {
+                    "url": "https://github.com/akiistaken/FrameGuardia/releases/download/v$version/SHA256SUMS.txt"
+                }
+            }
+        }
+    }
+}

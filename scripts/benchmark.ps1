@@ -1,10 +1,14 @@
 param(
-    [string]$ExePath = "d:\Frame Guard\target\release\frameguardia.exe",
+    [string]$ExePath = "",
     [int]$WarmupSec = 4,
-    [int]$SampleSec = 15
+    [int]$SampleSec = 15,
+    [switch]$FailOnRegression
 )
 
 $ErrorActionPreference = "SilentlyContinue"
+if ([string]::IsNullOrWhiteSpace($ExePath)) {
+    $ExePath = (Resolve-Path (Join-Path $PSScriptRoot "..\target\release\frameguardia.exe")).Path
+}
 $logicalCpus = [Environment]::ProcessorCount
 
 function Measure-Mode {
@@ -82,3 +86,12 @@ $results += Measure-Mode -Name "Tray Only" -ArgsList @("--minimized")
 $results += Measure-Mode -Name "Active Window" -ArgsList @()
 $results += Measure-Mode -Name "Tray + HUD + Xhair" -ArgsList @("--minimized", "--overlay", "--crosshair")
 $results += Measure-Mode -Name "Window + HUD + Xhair" -ArgsList @("--overlay", "--crosshair")
+
+if ($FailOnRegression) {
+    $failed = $results | Where-Object { -not $_ -or -not $_.PassCpu -or -not $_.PassRam }
+    if ($failed.Count -gt 0) {
+        Write-Error "Footprint regression gate failed!"
+        exit 1
+    }
+    Write-Host "Footprint regression gate PASSED (all modes <= 0.9% CPU & <= 5.0 MB PrivWS)."
+}

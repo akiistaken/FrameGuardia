@@ -299,7 +299,11 @@ impl PowerManager {
     pub fn write_max_cpu_mhz(&self, guid: &GUID, mhz: u32) -> bool {
         let Some(f_ac) = self.write_ac else { return false };
         // 0 = Windows "No limit / Uncapped"
-        let val = if mhz == 0 || mhz >= 5000 { 0 } else { mhz.clamp(1600, 4900) };
+        let val = if mhz == 0 || mhz >= 6500 {
+            0
+        } else {
+            mhz.clamp(1600, 6400)
+        };
         unsafe {
             if f_ac(std::ptr::null_mut(), guid, &SUB_PROCESSOR, &SETTING_MAX_FREQ, val) != 0 {
                 return false;
@@ -329,7 +333,7 @@ impl PowerManager {
         }
         self.write_max_cpu_mhz(&gaming, target_mhz);
         if self.set_active_scheme(&gaming) {
-            let cap = if target_mhz == 0 || target_mhz >= 5000 {
+            let cap = if target_mhz == 0 || target_mhz >= 6500 {
                 "Uncapped".to_string()
             } else {
                 format!("{target_mhz} MHz")
@@ -410,6 +414,48 @@ impl PowerManager {
             return Some(format!("Power plan restored → {name}"));
         }
         None
+    }
+
+    pub fn gaming_plan_guid_str(&self) -> Option<String> {
+        self.gaming_plan_guid.as_ref().map(guid_to_string)
+    }
+
+    /// Returns the previously saved non-gaming plan GUID string, or the currently active plan
+    /// GUID string if it is not FrameGuardia's gaming plan (used by the crash-safe session journal).
+    pub fn previous_or_active_non_gaming_plan_guid_str(&self) -> Option<String> {
+        if let Some(prev) = self.previous_plan_guid {
+            return Some(guid_to_string(&prev));
+        }
+        let cur = self.get_active_scheme()?;
+        if self
+            .gaming_plan_guid
+            .map(|g| guids_equal(&g, &cur))
+            .unwrap_or(false)
+        {
+            return None;
+        }
+        Some(guid_to_string(&cur))
+    }
+
+    pub fn restore_scheme_by_str(&mut self, guid_str: &str) -> Option<String> {
+        let target = parse_guid(guid_str)?;
+        if self.set_active_scheme(&target) {
+            let name = self
+                .read_friendly_name(&target)
+                .unwrap_or_else(|| guid_to_string(&target));
+            self.cached_plan_guid = Some(target);
+            self.cached_plan_name = name.clone();
+            self.previous_plan_guid = None;
+            return Some(format!("Power plan → {name}"));
+        }
+        None
+    }
+
+    pub fn write_max_cpu_mhz_by_str(&self, guid_str: &str, mhz: u32) -> bool {
+        let Some(g) = parse_guid(guid_str) else {
+            return false;
+        };
+        self.write_max_cpu_mhz(&g, mhz)
     }
 
     pub fn apply_live_cap(&self, mhz: u32) -> bool {
@@ -548,9 +594,73 @@ fn configure_win11_timer_throttling(ignore_timer: bool) -> bool {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct CpuCeilingScale {
+    pub min_mhz: u32,
+    pub max_slider_mhz: u32,
+    pub presets: [(u32, &'static str); 5],
+}
+
+/// Computes CPU-aware thermal ceiling presets and slider range from the CPU's base clock
+/// so both mobile laptops (2.4–3.4 GHz) and high-clock desktops (3.6–5.4 GHz) get sensible tiers.
+pub fn cpu_ceiling_scale(cpu_base_mhz: u32) -> CpuCeilingScale {
+    if cpu_base_mhz <= 3000 {
+        CpuCeilingScale {
+            min_mhz: 2400,
+            max_slider_mhz: 3800,
+            presets: [
+                (2700, "Ultra-Cool"),
+                (2900, "Cool"),
+                (3100, "Balanced ★"),
+                (3400, "Turbo"),
+                (0, "Uncapped"),
+            ],
+        }
+    } else if cpu_base_mhz <= 3800 {
+        CpuCeilingScale {
+            min_mhz: 2600,
+            max_slider_mhz: 4600,
+            presets: [
+                (3000, "Ultra-Cool"),
+                (3400, "Cool"),
+                (3800, "Balanced ★"),
+                (4200, "Turbo"),
+                (0, "Uncapped"),
+            ],
+        }
+    } else {
+        CpuCeilingScale {
+            min_mhz: 3000,
+            max_slider_mhz: 5400,
+            presets: [
+                (3600, "Ultra-Cool"),
+                (4000, "Cool"),
+                (4400, "Balanced ★"),
+                (4800, "Turbo"),
+                (0, "Uncapped"),
+            ],
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cpu_ceiling_scale_adapts_to_laptop_and_desktop() {
+        let laptop = cpu_ceiling_scale(2500);
+        assert_eq!(laptop.presets[0].0, 2700);
+        assert_eq!(laptop.presets[4].0, 0);
+
+        let mid = cpu_ceiling_scale(3600);
+        assert_eq!(mid.presets[2].0, 3800);
+        assert_eq!(mid.max_slider_mhz, 4600);
+
+        let desktop = cpu_ceiling_scale(4500);
+        assert_eq!(desktop.presets[3].0, 4800);
+        assert_eq!(desktop.max_slider_mhz, 5400);
+    }
 
     #[test]
     fn win11_timer_throttling_and_boost_roundtrip() {

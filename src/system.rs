@@ -24,10 +24,17 @@ use windows_sys::Win32::System::ProcessStatus::{
     EmptyWorkingSet, GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
 };
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
-    HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE,
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_DWORD,
+    REG_OPTION_NON_VOLATILE,
 };
-use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_GETMOUSE, SPI_SETMOUSE,
+};
+use windows_sys::Win32::System::SystemInformation::{
+    GetLogicalProcessorInformationEx, GlobalMemoryStatusEx, RelationCache, MEMORYSTATUSEX,
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetPriorityClass, GetProcessAffinityMask, GetProcessTimes, OpenProcess,
     OpenProcessToken, QueryFullProcessImageNameW, SetPriorityClass, SetProcessAffinityMask,
@@ -378,19 +385,60 @@ fn read_pid_cpu_100ns(pid: u32) -> Option<u64> {
     }
 }
 
-/// Active game priority & hybrid P-Core affinity booster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CpuTopologyKind {
+    Uniform,
+    HybridPE,
+    AmdX3dDualCcd,
+}
+
+impl CpuTopologyKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::HybridPE => "Hybrid P/E CPU",
+            Self::AmdX3dDualCcd => "AMD 3D V-Cache CCD",
+            Self::Uniform => "Uniform CPU",
+        }
+    }
+
+    pub fn steering_label(self) -> &'static str {
+        match self {
+            Self::HybridPE => "P-Core CPU Sets",
+            Self::AmdX3dDualCcd => "V-Cache CCD CPU Sets",
+            Self::Uniform => "CPU Sets",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CpuTopology {
+    pub kind: CpuTopologyKind,
+    pub preferred_cpu_set_ids: Vec<u32>,
+    pub preferred_affinity_mask: Option<usize>,
+}
+
+type FnSetProcessDefaultCpuSets = unsafe extern "system" fn(HANDLE, *const u32, u32) -> i32;
+
+/// Active game priority & Windows CPU Sets (Intel Hybrid P-Core / AMD 3D V-Cache CCD) booster.
 /// Automatically enforces HIGH_PRIORITY_CLASS against game self-demotion and handles anti-cheat cleanly.
 pub struct GameBooster {
     boosted_pid: Option<u32>,
     protected_pid: Option<u32>,
     orig_priority: Option<u32>,
     orig_affinity: Option<usize>,
-    pcore_mask: Option<usize>,
+    used_cpu_sets: bool,
+    topology: CpuTopology,
+    _k32: Option<Library>,
+    set_default_cpu_sets: Option<FnSetProcessDefaultCpuSets>,
 }
 
 #[derive(Debug, Clone)]
 pub enum BoostOutcome {
-    Boosted { priority_high: bool, pcore_pinned: bool },
+    Boosted {
+        priority_high: bool,
+        pcore_pinned: bool,
+        used_cpu_sets: bool,
+    },
     ReEnforced,
     AntiCheatProtected,
     Skipped,
@@ -398,23 +446,42 @@ pub enum BoostOutcome {
 
 impl GameBooster {
     pub fn new() -> Self {
+        let (_k32, set_default_cpu_sets) = unsafe {
+            match Library::new("kernel32.dll") {
+                Ok(lib) => {
+                    let f = lib
+                        .get::<FnSetProcessDefaultCpuSets>(b"SetProcessDefaultCpuSets\0")
+                        .ok()
+                        .map(|s| *s);
+                    (Some(lib), f)
+                }
+                Err(_) => (None, None),
+            }
+        };
         Self {
             boosted_pid: None,
             protected_pid: None,
             orig_priority: None,
             orig_affinity: None,
-            pcore_mask: detect_pcore_affinity_mask(),
+            used_cpu_sets: false,
+            topology: detect_cpu_topology(),
+            _k32,
+            set_default_cpu_sets,
         }
     }
 
-    pub fn is_hybrid_cpu(&self) -> bool {
-        self.pcore_mask.is_some()
+    pub fn topology_label(&self) -> &'static str {
+        self.topology.kind.label()
+    }
+
+    pub fn steering_label(&self) -> &'static str {
+        self.topology.kind.steering_label()
     }
 
     /// Boosts a newly detected game PID, or continuously enforces HIGH priority
     /// if the game engine resets its own priority back to Normal while running.
-    pub fn boost_game(&mut self, pid: u32, high_priority: bool, pin_pcores: bool) -> BoostOutcome {
-        if !high_priority && !pin_pcores {
+    pub fn boost_game(&mut self, pid: u32, high_priority: bool, pin_preferred_cores: bool) -> BoostOutcome {
+        if !high_priority && !pin_preferred_cores {
             return BoostOutcome::Skipped;
         }
         // Never spam OpenProcess on a kernel anti-cheat protected PID we already probed
@@ -473,16 +540,34 @@ impl GameBooster {
             }
 
             let mut pin_ok = false;
-            if pin_pcores {
-                if let Some(pmask) = self.pcore_mask {
-                    let mut proc_mask: usize = 0;
-                    let mut sys_mask: usize = 0;
-                    if GetProcessAffinityMask(h, &mut proc_mask, &mut sys_mask) != 0 {
-                        let target = pmask & sys_mask;
-                        if target != 0 && target != proc_mask {
-                            if SetProcessAffinityMask(h, target) != 0 {
-                                self.orig_affinity = Some(proc_mask);
-                                pin_ok = true;
+            let mut via_cpu_sets = false;
+            if pin_preferred_cores && self.topology.kind != CpuTopologyKind::Uniform {
+                // Prefer Windows CPU Sets (scheduler-friendly soft preference for P-Cores / 3D V-Cache CCD)
+                if let Some(set_fn) = self.set_default_cpu_sets {
+                    if !self.topology.preferred_cpu_set_ids.is_empty()
+                        && set_fn(
+                            h,
+                            self.topology.preferred_cpu_set_ids.as_ptr(),
+                            self.topology.preferred_cpu_set_ids.len() as u32,
+                        ) != 0
+                    {
+                        self.used_cpu_sets = true;
+                        pin_ok = true;
+                        via_cpu_sets = true;
+                    }
+                }
+                // Graceful fallback to process affinity mask if SetProcessDefaultCpuSets is unavailable
+                if !pin_ok {
+                    if let Some(pmask) = self.topology.preferred_affinity_mask {
+                        let mut proc_mask: usize = 0;
+                        let mut sys_mask: usize = 0;
+                        if GetProcessAffinityMask(h, &mut proc_mask, &mut sys_mask) != 0 {
+                            let target = pmask & sys_mask;
+                            if target != 0 && target != proc_mask {
+                                if SetProcessAffinityMask(h, target) != 0 {
+                                    self.orig_affinity = Some(proc_mask);
+                                    pin_ok = true;
+                                }
                             }
                         }
                     }
@@ -496,6 +581,7 @@ impl GameBooster {
                 BoostOutcome::Boosted {
                     priority_high: prio_ok,
                     pcore_pinned: pin_ok,
+                    used_cpu_sets: via_cpu_sets,
                 }
             } else {
                 self.protected_pid = Some(pid);
@@ -511,11 +597,17 @@ impl GameBooster {
         };
         let orig_p = self.orig_priority.take();
         let orig_a = self.orig_affinity.take();
+        let clear_cpu_sets = std::mem::take(&mut self.used_cpu_sets);
         unsafe {
             let h = OpenProcess(PROCESS_SET_INFORMATION, 0, pid);
             if !h.is_null() {
                 if let Some(p) = orig_p {
                     let _ = SetPriorityClass(h, p);
+                }
+                if clear_cpu_sets {
+                    if let Some(set_fn) = self.set_default_cpu_sets {
+                        let _ = set_fn(h, std::ptr::null(), 0);
+                    }
                 }
                 if let Some(a) = orig_a {
                     let _ = SetProcessAffinityMask(h, a);
@@ -526,9 +618,82 @@ impl GameBooster {
     }
 }
 
-/// Detects Intel/AMD hybrid P-Core affinity bitmask via `GetSystemCpuSetInformation`.
-/// Returns `Some(mask)` ONLY on heterogeneous CPUs that have multiple EfficiencyClass tiers.
-fn detect_pcore_affinity_mask() -> Option<usize> {
+#[derive(Clone, Copy)]
+struct RawCpuSetEntry {
+    id: u32,
+    group: u16,
+    lp_index: u8,
+    efficiency_class: u8,
+}
+
+/// Detects Intel Hybrid P/E cores AND AMD dual-CCD 3D V-Cache (X3D) topology via official
+/// `GetSystemCpuSetInformation` and `GetLogicalProcessorInformationEx(RelationCache)`.
+pub fn detect_cpu_topology() -> CpuTopology {
+    let entries = query_system_cpu_sets();
+    if entries.is_empty() {
+        return CpuTopology {
+            kind: CpuTopologyKind::Uniform,
+            preferred_cpu_set_ids: Vec::new(),
+            preferred_affinity_mask: None,
+        };
+    }
+
+    // 1. Check Intel / AMD Hybrid EfficiencyClass tiers (P-Cores vs E-Cores)
+    let mut max_eff = 0u8;
+    let mut min_eff = u8::MAX;
+    for e in &entries {
+        max_eff = max_eff.max(e.efficiency_class);
+        min_eff = min_eff.min(e.efficiency_class);
+    }
+    if max_eff > min_eff {
+        let mut ids = Vec::new();
+        let mut mask = 0usize;
+        for e in &entries {
+            if e.efficiency_class == max_eff {
+                ids.push(e.id);
+                if e.group == 0 && (e.lp_index as usize) < usize::BITS as usize {
+                    mask |= 1usize << (e.lp_index as usize);
+                }
+            }
+        }
+        if !ids.is_empty() {
+            return CpuTopology {
+                kind: CpuTopologyKind::HybridPE,
+                preferred_cpu_set_ids: ids,
+                preferred_affinity_mask: (mask != 0).then_some(mask),
+            };
+        }
+    }
+
+    // 2. Check AMD Dual-CCD 3D V-Cache (asymmetric L3 cache sizes across CCDs, e.g. 96MB vs 32MB)
+    let l3_caches = query_l3_cache_groups();
+    if let Some((best_group, best_mask)) = select_vcache_ccd(&l3_caches) {
+        let mut ids = Vec::new();
+        for e in &entries {
+            if e.group == best_group
+                && (e.lp_index as usize) < usize::BITS as usize
+                && ((best_mask >> (e.lp_index as usize)) & 1) != 0
+            {
+                ids.push(e.id);
+            }
+        }
+        if !ids.is_empty() {
+            return CpuTopology {
+                kind: CpuTopologyKind::AmdX3dDualCcd,
+                preferred_cpu_set_ids: ids,
+                preferred_affinity_mask: (best_group == 0 && best_mask != 0).then_some(best_mask),
+            };
+        }
+    }
+
+    CpuTopology {
+        kind: CpuTopologyKind::Uniform,
+        preferred_cpu_set_ids: Vec::new(),
+        preferred_affinity_mask: None,
+    }
+}
+
+fn query_system_cpu_sets() -> Vec<RawCpuSetEntry> {
     #[repr(C)]
     struct CpuSetInfo {
         size: u32,
@@ -547,13 +712,18 @@ fn detect_pcore_affinity_mask() -> Option<usize> {
     type FnGetSysCpuSetInfo =
         unsafe extern "system" fn(*mut c_void, u32, *mut u32, HANDLE, u32) -> i32;
 
+    let mut out = Vec::new();
     unsafe {
-        let k32 = Library::new("kernel32.dll").ok()?;
-        let f = k32.get::<FnGetSysCpuSetInfo>(b"GetSystemCpuSetInformation\0").ok()?;
+        let Ok(k32) = Library::new("kernel32.dll") else {
+            return out;
+        };
+        let Ok(f) = k32.get::<FnGetSysCpuSetInfo>(b"GetSystemCpuSetInformation\0") else {
+            return out;
+        };
         let mut needed = 0u32;
         let _ = f(std::ptr::null_mut(), 0, &mut needed, std::ptr::null_mut(), 0);
         if needed == 0 || needed > 65536 {
-            return None;
+            return out;
         }
         let mut buf = vec![0u8; needed as usize];
         if f(
@@ -564,38 +734,80 @@ fn detect_pcore_affinity_mask() -> Option<usize> {
             0,
         ) == 0
         {
-            return None;
+            return out;
         }
 
-        let mut max_eff = 0u8;
-        let mut min_eff = u8::MAX;
-        let mut entries: Vec<(u8, u8)> = Vec::new();
         let mut off = 0usize;
         while off + std::mem::size_of::<CpuSetInfo>() <= needed as usize {
             let item = &*(buf.as_ptr().add(off) as *const CpuSetInfo);
             if item.size == 0 {
                 break;
             }
-            if item.info_type == 0 && item.group == 0 && (item.logical_processor_index as usize) < usize::BITS as usize {
-                max_eff = max_eff.max(item.efficiency_class);
-                min_eff = min_eff.min(item.efficiency_class);
-                entries.push((item.logical_processor_index, item.efficiency_class));
+            if item.info_type == 0 {
+                out.push(RawCpuSetEntry {
+                    id: item.id,
+                    group: item.group,
+                    lp_index: item.logical_processor_index,
+                    efficiency_class: item.efficiency_class,
+                });
             }
             off += item.size as usize;
         }
-        if max_eff > min_eff {
-            let mut mask = 0usize;
-            for (lp, eff) in entries {
-                if eff == max_eff {
-                    mask |= 1usize << (lp as usize);
+    }
+    out
+}
+
+/// Queries all L3 cache descriptors `(group, mask, cache_size_bytes)` via `GetLogicalProcessorInformationEx`.
+fn query_l3_cache_groups() -> Vec<(u16, usize, u32)> {
+    let mut out = Vec::new();
+    unsafe {
+        let mut needed = 0u32;
+        let _ = GetLogicalProcessorInformationEx(RelationCache, std::ptr::null_mut(), &mut needed);
+        if needed == 0 || needed > 262_144 {
+            return out;
+        }
+        let mut buf = vec![0u8; needed as usize];
+        let ptr = buf.as_mut_ptr() as *mut SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX;
+        if GetLogicalProcessorInformationEx(RelationCache, ptr, &mut needed) == 0 {
+            return out;
+        }
+        let mut off = 0usize;
+        while off + 8 <= needed as usize {
+            let rec = &*(buf.as_ptr().add(off) as *const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX);
+            if rec.Size == 0 || off + (rec.Size as usize) > needed as usize {
+                break;
+            }
+            if rec.Relationship == RelationCache {
+                let cache = &rec.Anonymous.Cache;
+                if cache.Level == 3 && cache.CacheSize > 0 {
+                    let gm = cache.Anonymous.GroupMask;
+                    if gm.Mask != 0 {
+                        out.push((gm.Group, gm.Mask, cache.CacheSize));
+                    }
                 }
             }
-            if mask != 0 {
-                return Some(mask);
-            }
+            off += rec.Size as usize;
         }
     }
-    None
+    out
+}
+
+/// Given L3 cache groups `(group, mask, size_bytes)`, returns the group & affinity mask
+/// of the larger 3D V-Cache CCD ONLY when multiple asymmetric L3 caches exist (e.g. 96 MB vs 32 MB).
+fn select_vcache_ccd(l3_caches: &[(u16, usize, u32)]) -> Option<(u16, usize)> {
+    if l3_caches.len() < 2 {
+        return None;
+    }
+    let min_sz = l3_caches.iter().map(|c| c.2).min()?;
+    let max_sz = l3_caches.iter().map(|c| c.2).max()?;
+    // Require a clear asymmetry (e.g. V-Cache CCD is ~3x larger than standard CCD)
+    if max_sz <= min_sz || (max_sz as u64) * 10 < (min_sz as u64) * 15 {
+        return None;
+    }
+    l3_caches
+        .iter()
+        .find(|c| c.2 == max_sz)
+        .map(|&(g, m, _)| (g, m))
 }
 
 /// Official Windows IFEO High-Priority registry profile for anti-cheat protected executables.
@@ -1074,5 +1286,287 @@ pub fn trim_current_working_set() {
         let cur = GetCurrentProcess();
         let _ = SetProcessWorkingSetSize(cur, usize::MAX, usize::MAX);
         let _ = EmptyWorkingSet(cur);
+    }
+}
+
+// ============================================================================
+// Safe Windows Gaming Health Audit (Zero Sketchy Tweaks — Transparent & Reversible)
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HealthStatus {
+    Optimal,
+    Info,
+    Warning,
+}
+
+#[derive(Debug, Clone)]
+pub struct HealthCheckItem {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub detail: String,
+    pub status: HealthStatus,
+    pub toggle_label: Option<&'static str>,
+}
+
+fn read_reg_dword(root: HKEY, subkey: &str, value_name: &str) -> Option<u32> {
+    let sub_w: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+    let val_w: Vec<u16> = value_name.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let mut hkey: HKEY = std::ptr::null_mut();
+        if RegOpenKeyExW(root, sub_w.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+            return None;
+        }
+        let mut out = 0u32;
+        let mut size = 4u32;
+        let rc = RegQueryValueExW(
+            hkey,
+            val_w.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            &mut out as *mut u32 as *mut u8,
+            &mut size,
+        );
+        RegCloseKey(hkey);
+        if rc == 0 { Some(out) } else { None }
+    }
+}
+
+fn read_reg_sz(root: HKEY, subkey: &str, value_name: &str) -> Option<String> {
+    let sub_w: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+    let val_w: Vec<u16> = value_name.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let mut hkey: HKEY = std::ptr::null_mut();
+        if RegOpenKeyExW(root, sub_w.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+            return None;
+        }
+        let mut buf = [0u16; 512];
+        let mut size = (buf.len() * 2) as u32;
+        let rc = RegQueryValueExW(
+            hkey,
+            val_w.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            buf.as_mut_ptr() as *mut u8,
+            &mut size,
+        );
+        RegCloseKey(hkey);
+        if rc == 0 {
+            let len = (size as usize / 2).min(buf.len());
+            let s = String::from_utf16_lossy(&buf[..len])
+                .trim_matches('\0')
+                .to_string();
+            Some(s)
+        } else {
+            None
+        }
+    }
+}
+
+/// Checks if Windows "Enhance Pointer Precision" (mouse acceleration) is enabled.
+pub fn is_mouse_acceleration_enabled() -> bool {
+    let mut params = [0i32; 3];
+    let ok = unsafe { SystemParametersInfoW(SPI_GETMOUSE, 0, params.as_mut_ptr() as *mut c_void, 0) };
+    ok != 0 && params[2] != 0
+}
+
+/// Standard user-mode Win32 toggle for Enhance Pointer Precision (1:1 raw cursor input when false).
+pub fn set_mouse_acceleration(enable: bool) -> bool {
+    let mut params = [0i32; 3];
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETMOUSE, 0, params.as_mut_ptr() as *mut c_void, 0);
+        if enable {
+            params[0] = 6;
+            params[1] = 10;
+            params[2] = 1;
+        } else {
+            params[0] = 0;
+            params[1] = 0;
+            params[2] = 0;
+        }
+        SystemParametersInfoW(
+            SPI_SETMOUSE,
+            0,
+            params.as_mut_ptr() as *mut c_void,
+            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+        ) != 0
+    }
+}
+
+/// Standard HKCU toggle for Windows Game Mode (`AutoGameModeEnabled`).
+pub fn set_windows_game_mode(enable: bool) -> bool {
+    let sub_w: Vec<u16> = "Software\\Microsoft\\GameBar\0".encode_utf16().collect();
+    let val_w: Vec<u16> = "AutoGameModeEnabled\0".encode_utf16().collect();
+    unsafe {
+        let mut hkey: HKEY = std::ptr::null_mut();
+        let mut disp = 0u32;
+        if RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            sub_w.as_ptr(),
+            0,
+            std::ptr::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            std::ptr::null(),
+            &mut hkey,
+            &mut disp,
+        ) != 0
+        {
+            return false;
+        }
+        let v: u32 = if enable { 1 } else { 0 };
+        let ok = RegSetValueExW(
+            hkey,
+            val_w.as_ptr(),
+            0,
+            REG_DWORD,
+            &v as *const u32 as *const u8,
+            4,
+        ) == 0;
+        RegCloseKey(hkey);
+        ok
+    }
+}
+
+/// Runs a fast, zero-driver read-only audit of Windows gaming & latency settings.
+pub fn audit_windows_gaming_health(gaming_plan_ready: bool) -> Vec<HealthCheckItem> {
+    let mut out = Vec::with_capacity(6);
+
+    // 1. Windows Game Mode
+    let gm_val = read_reg_dword(
+        HKEY_CURRENT_USER,
+        "Software\\Microsoft\\GameBar",
+        "AutoGameModeEnabled",
+    );
+    let gm_on = gm_val.unwrap_or(1) != 0;
+    out.push(HealthCheckItem {
+        id: "game_mode",
+        title: "Windows Game Mode",
+        detail: if gm_on {
+            "Enabled — Windows prioritizes active game threads & suppresses background updates".into()
+        } else {
+            "Disabled — enabling Game Mode reduces background OS scheduler jitter".into()
+        },
+        status: if gm_on { HealthStatus::Optimal } else { HealthStatus::Warning },
+        toggle_label: Some(if gm_on { "Disable" } else { "Enable" }),
+    });
+
+    // 2. 1:1 Raw Mouse Precision (No Mouse Acceleration)
+    let accel_on = is_mouse_acceleration_enabled();
+    out.push(HealthCheckItem {
+        id: "mouse_accel",
+        title: "1:1 Raw Mouse Precision (No Acceleration)",
+        detail: if !accel_on {
+            "Enhance Pointer Precision is OFF — consistent 1:1 cursor tracking".into()
+        } else {
+            "Enhance Pointer Precision is ON — disables consistent flick muscle memory".into()
+        },
+        status: if !accel_on { HealthStatus::Optimal } else { HealthStatus::Warning },
+        toggle_label: Some(if accel_on { "Fix (1:1 Off)" } else { "Re-enable" }),
+    });
+
+    // 3. Hardware-Accelerated GPU Scheduling (HAGS)
+    let hags = read_reg_dword(
+        HKEY_LOCAL_MACHINE,
+        "SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
+        "HwSchMode",
+    );
+    out.push(HealthCheckItem {
+        id: "hags",
+        title: "Hardware-Accelerated GPU Scheduling (HAGS)",
+        detail: match hags {
+            Some(2) => "Enabled (HwSchMode=2) — GPU manages VRAM & flip queue scheduling".into(),
+            Some(1) => "Disabled — enable in Windows Display → Graphics if using Frame Gen / Reflex".into(),
+            _ => "System default — check Windows Settings → Display → Graphics".into(),
+        },
+        status: if hags == Some(2) { HealthStatus::Optimal } else { HealthStatus::Info },
+        toggle_label: None,
+    });
+
+    // 4. Optimizations for Windowed Games (DXGI Flip Model Upgrade)
+    let dx_prefs = read_reg_sz(
+        HKEY_CURRENT_USER,
+        "Software\\Microsoft\\DirectX\\UserGpuPreferences",
+        "DirectXUserGlobalSettings",
+    )
+    .unwrap_or_default();
+    let flip_upgrade_off = dx_prefs.contains("SwapEffectUpgradeEnable=0");
+    out.push(HealthCheckItem {
+        id: "windowed_opt",
+        title: "Optimizations for Windowed Games (iFLIP)",
+        detail: if flip_upgrade_off {
+            "Disabled — enable in Windows Graphics Settings for lower borderless latency (iFLIP)".into()
+        } else {
+            "Active — Windows upgrades DX10/11 borderless games to Independent Flip (iFLIP)".into()
+        },
+        status: if flip_upgrade_off { HealthStatus::Warning } else { HealthStatus::Optimal },
+        toggle_label: None,
+    });
+
+    // 5. Administrator / ETW Telemetry Access
+    let admin = is_elevated();
+    out.push(HealthCheckItem {
+        id: "etw_admin",
+        title: "ETW DXGI Telemetry & Power Privileges",
+        detail: if admin {
+            "Running Elevated — ETW FPS, 1%/0.1% Lows, PresentMode & IFEO fully active".into()
+        } else {
+            "Standard User — run as Admin to unlock ETW FPS/Latency HUD & IFEO High Priority".into()
+        },
+        status: if admin { HealthStatus::Optimal } else { HealthStatus::Warning },
+        toggle_label: None,
+    });
+
+    // 6. FrameGuardia Gaming Power Plan & Crash-Safe Journal
+    out.push(HealthCheckItem {
+        id: "power_plan",
+        title: "FrameGuardia Cool & Steady Plan + Crash Journal",
+        detail: if gaming_plan_ready {
+            "Ready — dedicated unparked power plan & atomic rollback journal armed".into()
+        } else {
+            "Fallback mode — using active Windows power plan (run installer to create plan)".into()
+        },
+        status: if gaming_plan_ready { HealthStatus::Optimal } else { HealthStatus::Info },
+        toggle_label: None,
+    });
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gaming_health_audit_returns_all_checks() {
+        let items = audit_windows_gaming_health(true);
+        assert_eq!(items.len(), 6);
+        assert!(items.iter().any(|i| i.id == "game_mode"));
+        assert!(items.iter().any(|i| i.id == "mouse_accel"));
+    }
+
+    #[test]
+    fn cpu_topology_detection_runs_safely() {
+        let topo = detect_cpu_topology();
+        if topo.kind != CpuTopologyKind::Uniform {
+            assert!(!topo.preferred_cpu_set_ids.is_empty());
+        }
+    }
+
+    #[test]
+    fn selects_amd_vcache_ccd_when_l3_asymmetric() {
+        // Ryzen 9 7950X3D style: CCD0 = 96MB L3, CCD1 = 32MB L3
+        let l3 = vec![
+            (0u16, 0x0000_FFFFusize, 96 * 1024 * 1024),
+            (0u16, 0xFFFF_0000usize, 32 * 1024 * 1024),
+        ];
+        assert_eq!(select_vcache_ccd(&l3), Some((0, 0x0000_FFFF)));
+
+        // Uniform dual-CCD (e.g. 7950X): 32MB + 32MB -> None
+        let uniform = vec![
+            (0u16, 0x0000_FFFFusize, 32 * 1024 * 1024),
+            (0u16, 0xFFFF_0000usize, 32 * 1024 * 1024),
+        ];
+        assert_eq!(select_vcache_ccd(&uniform), None);
     }
 }

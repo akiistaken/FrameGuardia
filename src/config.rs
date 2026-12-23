@@ -232,6 +232,12 @@ pub struct CrosshairConfig {
     pub png_size: u16,
     #[serde(default = "default_xhair_hotkey")]
     pub hotkey: String,
+    /// Automatically hide external crosshair while holding Right Mouse Button (ADS) via Raw Input
+    #[serde(default = "default_false")]
+    pub hide_on_ads: bool,
+    /// Target monitor index (0 = Primary monitor, 1+ = secondary displays)
+    #[serde(default)]
+    pub monitor_index: u8,
 }
 
 impl Default for CrosshairConfig {
@@ -255,6 +261,35 @@ impl Default for CrosshairConfig {
             png_path: String::new(),
             png_size: default_xhair_png_size(),
             hotkey: default_xhair_hotkey(),
+            hide_on_ads: false,
+            monitor_index: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoreMode {
+    #[default]
+    Auto,
+    PreferredCores,
+    AllCores,
+}
+
+impl CoreMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::PreferredCores => "P-Core / V-Cache",
+            Self::AllCores => "All Cores",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::PreferredCores,
+            Self::PreferredCores => Self::AllCores,
+            Self::AllCores => Self::Auto,
         }
     }
 }
@@ -265,8 +300,14 @@ pub struct OverlayMetrics {
     pub fps: bool,
     #[serde(default = "default_true")]
     pub fps_1_low: bool,
+    #[serde(default = "default_false")]
+    pub fps_0_1_low: bool,
     #[serde(default = "default_true")]
     pub frametime: bool,
+    #[serde(default = "default_false")]
+    pub frametime_graph: bool,
+    #[serde(default = "default_false")]
+    pub present_mode: bool,
     #[serde(default = "default_true")]
     pub render_latency: bool,
     #[serde(default = "default_true")]
@@ -306,7 +347,10 @@ impl Default for OverlayMetrics {
         Self {
             fps: true,
             fps_1_low: true,
+            fps_0_1_low: false,
             frametime: true,
+            frametime_graph: false,
+            present_mode: false,
             render_latency: true,
             input_latency: true,
             network_ping: false,
@@ -411,6 +455,9 @@ pub struct GameProfile {
     pub target_cpu_mhz: Option<u32>,
     /// Optional per-game GPU hot threshold in °C (None = inherit global)
     pub gpu_hot_threshold_c: Option<u32>,
+    /// Optional per-game CPU Sets / Core steering mode (Auto inherits global pcore_pin_game)
+    #[serde(default)]
+    pub core_mode: CoreMode,
     pub enabled: bool,
     pub builtin: bool,
 }
@@ -630,6 +677,7 @@ fn game(id: &str, name: &str, exes: &[&str]) -> GameProfile {
         executables: exes.iter().map(|s| (*s).into()).collect(),
         target_cpu_mhz: None,
         gpu_hot_threshold_c: None,
+        core_mode: CoreMode::Auto,
         enabled: true,
         builtin: true,
     }

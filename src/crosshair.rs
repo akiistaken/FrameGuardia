@@ -8,13 +8,13 @@ use crate::theme::Color;
 use libloading::{Library, Symbol};
 use std::ffi::c_void;
 use std::sync::Once;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, RegisterClassW,
     SetWindowPos, ShowWindow, UpdateLayeredWindow, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, ULW_ALPHA, WNDCLASSW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WNDCLASSW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
@@ -31,10 +31,127 @@ pub struct DecodedPng {
     pub bgra: Vec<u32>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct MonitorBounds {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub primary: bool,
+}
+
+/// Enumerates connected Windows displays (primary monitor always placed at index 0).
+pub fn enumerate_monitors() -> Vec<MonitorBounds> {
+    #[repr(C)]
+    struct MonitorInfo {
+        cb_size: u32,
+        rc_monitor: RECT,
+        rc_work: RECT,
+        dw_flags: u32,
+    }
+    type EnumProc = unsafe extern "system" fn(*mut c_void, *mut c_void, *const RECT, isize) -> i32;
+    type FnEnumDisplayMonitors =
+        unsafe extern "system" fn(*mut c_void, *const RECT, EnumProc, isize) -> i32;
+    type FnGetMonitorInfoW = unsafe extern "system" fn(*mut c_void, *mut MonitorInfo) -> i32;
+
+    struct Ctx {
+        get_info: FnGetMonitorInfoW,
+        list: Vec<MonitorBounds>,
+    }
+
+    unsafe extern "system" fn cb(
+        hmon: *mut c_void,
+        _hdc: *mut c_void,
+        rc: *const RECT,
+        data: isize,
+    ) -> i32 {
+        if data == 0 {
+            return 1;
+        }
+        let ctx = unsafe { &mut *(data as *mut Ctx) };
+        let mut mi = MonitorInfo {
+            cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+            rc_monitor: RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            rc_work: RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            dw_flags: 0,
+        };
+        let (r, primary) = if unsafe { (ctx.get_info)(hmon, &mut mi) } != 0 {
+            (mi.rc_monitor, (mi.dw_flags & 1) != 0)
+        } else if !rc.is_null() {
+            (unsafe { *rc }, false)
+        } else {
+            return 1;
+        };
+        let w = (r.right - r.left).max(1);
+        let h = (r.bottom - r.top).max(1);
+        ctx.list.push(MonitorBounds {
+            x: r.left,
+            y: r.top,
+            w,
+            h,
+            primary,
+        });
+        1
+    }
+
+    let mut ctx_list: Vec<MonitorBounds> = Vec::new();
+    if let Ok(u32_lib) = unsafe { Library::new("user32.dll") } {
+        unsafe {
+            if let (Ok(enum_fn), Ok(info_fn)) = (
+                u32_lib.get::<FnEnumDisplayMonitors>(b"EnumDisplayMonitors\0"),
+                u32_lib.get::<FnGetMonitorInfoW>(b"GetMonitorInfoW\0"),
+            ) {
+                let mut ctx = Ctx {
+                    get_info: *info_fn,
+                    list: Vec::new(),
+                };
+                let _ = enum_fn(
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    cb,
+                    &mut ctx as *mut Ctx as isize,
+                );
+                ctx_list = ctx.list;
+            }
+        }
+    }
+
+    if ctx_list.is_empty() {
+        let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
+        let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(600);
+        ctx_list.push(MonitorBounds {
+            x: 0,
+            y: 0,
+            w: sw,
+            h: sh,
+            primary: true,
+        });
+    } else {
+        // Put primary monitor at index 0, remaining monitors ordered left-to-right
+        ctx_list.sort_by(|a, b| b.primary.cmp(&a.primary).then(a.x.cmp(&b.x)));
+    }
+    ctx_list
+}
+
+pub fn monitor_count() -> usize {
+    enumerate_monitors().len().max(1)
+}
+
 pub struct CrosshairOverlay {
     hwnd: HWND,
     last_sig: String,
     cached_png: Option<DecodedPng>,
+    ads_hidden: bool,
 }
 
 impl CrosshairOverlay {
@@ -43,11 +160,25 @@ impl CrosshairOverlay {
             hwnd: std::ptr::null_mut(),
             last_sig: String::new(),
             cached_png: None,
+            ads_hidden: false,
         }
     }
 
     pub fn is_visible(&self) -> bool {
         !self.hwnd.is_null()
+    }
+
+    /// Zero-CPU instant hide/show triggered by Win32 Raw Input RMB down/up when `hide_on_ads` is on.
+    pub fn set_ads_hidden(&mut self, hidden: bool) {
+        if self.ads_hidden == hidden {
+            return;
+        }
+        self.ads_hidden = hidden;
+        if !self.hwnd.is_null() {
+            unsafe {
+                ShowWindow(self.hwnd, if hidden { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            }
+        }
     }
 
     pub fn hide(&mut self) {
@@ -57,6 +188,7 @@ impl CrosshairOverlay {
             }
             self.hwnd = std::ptr::null_mut();
         }
+        self.ads_hidden = false;
         self.last_sig.clear();
         self.cached_png = None;
     }
@@ -67,10 +199,18 @@ impl CrosshairOverlay {
             return;
         }
 
-        let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
-        let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(600);
+        if !cfg.hide_on_ads && self.ads_hidden {
+            self.set_ads_hidden(false);
+        }
+
+        let mons = enumerate_monitors();
+        let mon = mons
+            .get(cfg.monitor_index as usize)
+            .copied()
+            .unwrap_or(mons[0]);
+
         let sig = format!(
-            "{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}x{}",
+            "{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}@{},{}x{}",
             cfg.mode,
             cfg.shape,
             cfg.length,
@@ -87,11 +227,13 @@ impl CrosshairOverlay {
             cfg.offset_y,
             cfg.png_path,
             cfg.png_size,
-            sw,
-            sh
+            cfg.monitor_index,
+            mon.x,
+            mon.y,
+            mon.w * 10000 + mon.h
         );
 
-        // Zero-CPU fast path: static crosshair only renders when config or screen size changes!
+        // Zero-CPU fast path: static crosshair only renders when config or monitor geometry changes!
         if !self.hwnd.is_null() && self.last_sig == sig {
             return;
         }
@@ -124,7 +266,9 @@ impl CrosshairOverlay {
                     return;
                 }
                 self.hwnd = hwnd;
-                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                if !self.ads_hidden {
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
             }
         }
 
@@ -150,8 +294,8 @@ impl CrosshairOverlay {
         let cy = CANVAS_SIZE / 2;
         paint_crosshair(&mut surf, cx, cy, cfg, self.cached_png.as_ref());
 
-        let px = (sw - CANVAS_SIZE) / 2 + cfg.offset_x.clamp(-200, 200);
-        let py = (sh - CANVAS_SIZE) / 2 + cfg.offset_y.clamp(-200, 200);
+        let px = mon.x + (mon.w - CANVAS_SIZE) / 2 + cfg.offset_x.clamp(-200, 200);
+        let py = mon.y + (mon.h - CANVAS_SIZE) / 2 + cfg.offset_y.clamp(-200, 200);
         let pt_dst = POINT { x: px, y: py };
         let pt_src = POINT { x: 0, y: 0 };
         let size = SIZE {

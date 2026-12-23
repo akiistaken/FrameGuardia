@@ -1,0 +1,50 @@
+name: Release Build & Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify windres on PATH
+        shell: pwsh
+        run: |
+          if (-not (Get-Command windres -ErrorAction SilentlyContinue)) {
+            $mingwBin = "C:\msys64\mingw64\bin"
+            if (Test-Path $mingwBin) {
+              "$mingwBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+          windres --version
+
+      - name: Run unit tests
+        shell: pwsh
+        run: cargo test --bin frameguardia
+
+      - name: Build installer, portable zip & SHA256SUMS
+        shell: pwsh
+        run: .\scripts\build-installer.ps1
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          generate_release_notes: true
+          files: |
+            dist/FrameGuardia-Setup-*.exe
+            dist/FrameGuardia-Portable-*.zip
+            dist/frameguardia.exe
+            dist/SHA256SUMS.txt

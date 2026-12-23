@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: AkiIsTaken.FrameGuardia
+PackageVersion: 1.0.0
+PackageLocale: en-US
+Publisher: FrameGuardia
+PublisherUrl: https://github.com/akiistaken/FrameGuardia
+PublisherSupportUrl: https://github.com/akiistaken/FrameGuardia/issues
+PackageName: FrameGuardia
+PackageUrl: https://akiistaken.github.io/FrameGuardia/
+License: MIT
+LicenseUrl: https://github.com/akiistaken/FrameGuardia/blob/main/LICENSE
+ShortDescription: Universal, anti-cheat-safe native Rust thermal, CPU Sets & ETW performance controller for PC gaming
+Tags:
+  - gaming
+  - thermal
+  - fps
+  - overlay
+  - crosshair
+  - etw
+  - rust
+  - performance
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

@@ -1,11 +1,16 @@
-use crate::config::{AppConfig, CrosshairConfig, GameProfile, OverlayConfig, OverlayVisibility};
+use crate::config::{
+    AppConfig, CoreMode, CrosshairConfig, GameProfile, OverlayConfig, OverlayVisibility,
+};
 use crate::fps::FpsMonitor;
+use crate::journal::SessionJournal;
 use crate::ping::PingMonitor;
-use crate::power::PowerManager;
+use crate::power::{cpu_ceiling_scale, CpuCeilingScale, PowerManager};
+use crate::sessions::{ActiveSessionTracker, SessionStore};
 use crate::system::{
-    clean_temp_directories, is_autostart_enabled, list_pickable_processes, purge_standby_memory,
-    set_autostart, set_ifeo_high_priority_for_exes, BoostOutcome, GameBooster, ProcessTamer,
-    RunningAppInfo,
+    audit_windows_gaming_health, clean_temp_directories, is_autostart_enabled,
+    is_mouse_acceleration_enabled, list_pickable_processes, purge_standby_memory, set_autostart,
+    set_ifeo_high_priority_for_exes, set_mouse_acceleration, set_windows_game_mode, BoostOutcome,
+    GameBooster, HealthCheckItem, ProcessTamer, RunningAppInfo,
 };
 use crate::telemetry::{HardwareInfo, TelemetryMonitor, TelemetrySnapshot};
 use std::collections::VecDeque;
@@ -62,11 +67,15 @@ pub struct FrameGuardiaEngine {
     pub current_effective_cap_mhz: u32,
     pub autostart_enabled: bool,
     was_game_running: bool,
+    etw_admin_warned: bool,
     active_profile_id: Option<String>,
     last_step_down: Option<Instant>,
     cool_recovery_ticks: u32,
     pub history: VecDeque<HistoryPoint>,
     pub logs: VecDeque<LogEntry>,
+    pub sessions: SessionStore,
+    active_session: Option<ActiveSessionTracker>,
+    pub health_audit: Vec<HealthCheckItem>,
     async_logs: Arc<Mutex<Vec<(String, String)>>>,
 }
 
@@ -74,6 +83,7 @@ impl FrameGuardiaEngine {
     pub fn new() -> Self {
         let config = AppConfig::load();
         let mut power = PowerManager::new();
+        let journal_recovery = SessionJournal::recover_if_present(&mut power);
         let tamer = ProcessTamer::new();
         let booster = GameBooster::new();
         let mut monitor = TelemetryMonitor::new();
@@ -81,6 +91,8 @@ impl FrameGuardiaEngine {
         let (initial_snap, initial_prof_id) = monitor.sample(&config, plan_name, plan_cap);
         let target_mhz = config.target_cpu_mhz;
         let autostart_enabled = is_autostart_enabled();
+        let health_audit = audit_windows_gaming_health(power.gaming_plan_guid.is_some());
+        let sessions = SessionStore::load();
 
         let mut engine = Self {
             config,
@@ -98,32 +110,40 @@ impl FrameGuardiaEngine {
             current_effective_cap_mhz: target_mhz,
             autostart_enabled,
             was_game_running: false,
+            etw_admin_warned: false,
             active_profile_id: None,
             last_step_down: None,
             cool_recovery_ticks: 0,
             history: VecDeque::with_capacity(64),
             logs: VecDeque::with_capacity(84),
+            sessions,
+            active_session: None,
+            health_audit,
             async_logs: Arc::new(Mutex::new(Vec::new())),
         };
 
         engine.log(
             "info",
             format!(
-                "FrameGuardia v0.3.0 (Beta) ready ({} mode{}) · {} profiles",
+                "FrameGuardia v1.0.0 ready ({} mode · {}) · {} profiles",
                 if engine.monitor.hw.is_elevated { "Admin" } else { "Standard" },
-                if engine.booster.is_hybrid_cpu() { " · Hybrid P/E CPU" } else { "" },
+                engine.booster.topology_label(),
                 engine.config.games.len()
             ),
         );
         engine.log(
             "info",
             format!(
-                "Hardware: {} ({}T) · {}",
+                "Hardware: {} ({}T) · {} [{}]",
                 engine.monitor.hw.cpu_name,
                 engine.monitor.hw.cpu_cores,
-                engine.monitor.hw.gpu_name
+                engine.monitor.hw.gpu_name,
+                engine.monitor.hw.gpu_backend
             ),
         );
+        if let Some(rec) = journal_recovery {
+            engine.log("warn", rec);
+        }
         engine.log(
             "ok",
             "FrameGuardia Core & Thermal auto-engine armed (zero-injection user-mode).",
@@ -148,6 +168,88 @@ impl FrameGuardiaEngine {
 
     pub fn hardware(&self) -> &HardwareInfo {
         &self.monitor.hw
+    }
+
+    pub fn cpu_scale(&self) -> CpuCeilingScale {
+        cpu_ceiling_scale(self.monitor.hw.cpu_base_mhz)
+    }
+
+    pub fn refresh_health_audit(&mut self) {
+        self.health_audit = audit_windows_gaming_health(self.power.gaming_plan_guid.is_some());
+    }
+
+    pub fn toggle_health_item(&mut self, id: &str) {
+        match id {
+            "game_mode" => {
+                let cur_on = self
+                    .health_audit
+                    .iter()
+                    .find(|i| i.id == "game_mode")
+                    .map(|i| i.status == crate::system::HealthStatus::Optimal)
+                    .unwrap_or(true);
+                if set_windows_game_mode(!cur_on) {
+                    self.log(
+                        "ok",
+                        format!(
+                            "Windows Game Mode {}",
+                            if !cur_on { "enabled" } else { "disabled" }
+                        ),
+                    );
+                }
+            }
+            "mouse_accel" => {
+                let cur_accel = is_mouse_acceleration_enabled();
+                if set_mouse_acceleration(!cur_accel) {
+                    self.log(
+                        "ok",
+                        if cur_accel {
+                            "Enhance Pointer Precision disabled (1:1 Raw Mouse Precision active)"
+                        } else {
+                            "Enhance Pointer Precision re-enabled"
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+        self.refresh_health_audit();
+    }
+
+    pub fn clear_sessions(&mut self) {
+        self.sessions.clear();
+        self.log("info", "Cleared saved gaming session history");
+    }
+
+    pub fn save_current_session_snapshot(&mut self) -> bool {
+        if let Some(tracker) = self.active_session.take() {
+            let name = self
+                .last_snapshot
+                .active_game
+                .as_ref()
+                .map(|g| g.name.clone())
+                .unwrap_or_else(|| "Manual Snapshot".into());
+            let exe = self
+                .last_snapshot
+                .active_game
+                .as_ref()
+                .map(|g| g.exe.clone())
+                .unwrap_or_default();
+            if let Some(rec) = tracker.finish(1) {
+                self.sessions.push(rec);
+                self.log("ok", format!("Saved session snapshot for {name}"));
+                // Re-arm tracker if the game is still running
+                if self.last_snapshot.active_game.is_some() {
+                    self.active_session = Some(ActiveSessionTracker::start(
+                        name,
+                        exe,
+                        local_hm(),
+                        self.current_effective_cap_mhz,
+                    ));
+                }
+                return true;
+            }
+        }
+        false
     }
 
     pub fn log(&mut self, level: &str, message: impl Into<String>) {
@@ -206,10 +308,12 @@ impl FrameGuardiaEngine {
     }
 
     pub fn needs_raw_input_sink(&self) -> bool {
-        self.should_show_overlay()
+        let want_inp = self.should_show_overlay()
             && self.config.overlay.metrics.input_latency
             && self.monitor.hw.is_elevated
-            && self.last_snapshot.active_game.is_some()
+            && self.last_snapshot.active_game.is_some();
+        let want_ads = self.should_show_crosshair() && self.config.crosshair.hide_on_ads;
+        want_inp || want_ads
     }
 
     pub fn toggle_overlay_manual(&mut self) -> bool {
@@ -243,14 +347,33 @@ impl FrameGuardiaEngine {
 
     pub fn sync_overlay_collectors(&mut self) {
         let ov_vis = self.should_show_overlay();
-        let m = &self.config.overlay.metrics;
-        let want_etw = ov_vis
-            && self.monitor.hw.is_elevated
-            && (m.fps || m.fps_1_low || m.frametime || m.render_latency || m.input_latency);
+        let wants_frame_metrics = {
+            let m = &self.config.overlay.metrics;
+            ov_vis
+                && (m.fps
+                    || m.fps_1_low
+                    || m.fps_0_1_low
+                    || m.frametime
+                    || m.frametime_graph
+                    || m.present_mode
+                    || m.render_latency
+                    || m.input_latency)
+        };
+        let want_ping = ov_vis && self.config.overlay.metrics.network_ping;
+        if wants_frame_metrics && !self.monitor.hw.is_elevated && !self.etw_admin_warned {
+            self.etw_admin_warned = true;
+            self.log(
+                "warn",
+                "FPS/Frametime/Latency overlay requires Administrator mode (ETW)",
+            );
+        }
+        let want_etw = wants_frame_metrics && self.monitor.hw.is_elevated;
         let game_pid = self.last_snapshot.active_game.as_ref().map(|g| g.pid);
         self.fps_monitor.set_enabled(want_etw, game_pid);
+        if let Some(err) = self.fps_monitor.take_error() {
+            self.log("warn", format!("ETW FPS collector: {err}"));
+        }
 
-        let want_ping = ov_vis && m.network_ping;
         self.ping_monitor.set_enabled(want_ping, &self.config.overlay.ping_host);
     }
 
@@ -294,6 +417,12 @@ impl FrameGuardiaEngine {
                 "ok",
                 format!("{gname}{tag} detected (PID {gpid}) — engaging Gaming Mode"),
             );
+            self.active_session = Some(ActiveSessionTracker::start(
+                gname.to_string(),
+                active_exe.clone().unwrap_or_default(),
+                local_hm(),
+                target,
+            ));
             self.activate_gaming_mode(target, active_pid, active_exe.as_deref(), true);
 
             if self.config.show_optimization_toast {
@@ -320,6 +449,31 @@ impl FrameGuardiaEngine {
         } else if !game_running && self.was_game_running {
             self.was_game_running = false;
             self.active_profile_id = None;
+            if let Some(tracker) = self.active_session.take() {
+                if let Some(rec) = tracker.finish_auto() {
+                    let msg = if rec.avg_fps > 0.5 {
+                        format!(
+                            "Session saved: {} ({}m {:02}s · Avg {:.0} FPS · 1%L {:.0} · Peak {}°C)",
+                            rec.game_name,
+                            rec.duration_secs / 60,
+                            rec.duration_secs % 60,
+                            rec.avg_fps,
+                            rec.avg_1_low,
+                            rec.peak_gpu_temp_c
+                        )
+                    } else {
+                        format!(
+                            "Session saved: {} ({}m {:02}s · Peak {}°C)",
+                            rec.game_name,
+                            rec.duration_secs / 60,
+                            rec.duration_secs % 60,
+                            rec.peak_gpu_temp_c
+                        )
+                    };
+                    self.sessions.push(rec);
+                    self.log("ok", msg);
+                }
+            }
             self.log("info", "Game closed — restoring normal Windows state");
             if !self.manual_override {
                 self.deactivate_gaming_mode();
@@ -375,9 +529,9 @@ impl FrameGuardiaEngine {
                     .unwrap_or(true);
                 if can_step {
                     let base = if self.current_effective_cap_mhz == 0
-                        || self.current_effective_cap_mhz >= 3800
+                        || self.current_effective_cap_mhz >= 6500
                     {
-                        3200
+                        self.cpu_scale().presets[3].0.max(3200)
                     } else {
                         self.current_effective_cap_mhz
                     };
@@ -386,6 +540,9 @@ impl FrameGuardiaEngine {
                         self.current_effective_cap_mhz = next;
                         self.last_step_down = Some(Instant::now());
                         self.cool_recovery_ticks = 0;
+                        if let Some(ref mut sess) = self.active_session {
+                            sess.note_step_down();
+                        }
                         self.power.apply_live_cap(next);
                         self.log(
                             "warn",
@@ -397,7 +554,7 @@ impl FrameGuardiaEngine {
                     }
                 }
             } else if self.current_effective_cap_mhz < desired_cap
-                && (!snap.gpu_available || snap.gpu_temp_c <= 74)
+                && (!snap.gpu_temp_available || snap.gpu_temp_c <= 74)
             {
                 self.cool_recovery_ticks += 1;
                 if self.cool_recovery_ticks >= 30 {
@@ -424,39 +581,70 @@ impl FrameGuardiaEngine {
                 OverlayVisibility::GamingOnly => self.gaming_mode_active || game_running,
             },
         };
-        let m = &self.config.overlay.metrics;
-        let want_etw = ov_vis
-            && self.monitor.hw.is_elevated
-            && (m.fps || m.fps_1_low || m.frametime || m.render_latency || m.input_latency);
+        let wants_frame_metrics = {
+            let m = &self.config.overlay.metrics;
+            ov_vis
+                && (m.fps
+                    || m.fps_1_low
+                    || m.fps_0_1_low
+                    || m.frametime
+                    || m.frametime_graph
+                    || m.present_mode
+                    || m.render_latency
+                    || m.input_latency)
+        };
+        let want_ping = ov_vis && self.config.overlay.metrics.network_ping;
+        if wants_frame_metrics && !self.monitor.hw.is_elevated && !self.etw_admin_warned {
+            self.etw_admin_warned = true;
+            self.log(
+                "warn",
+                "FPS/Frametime/Latency overlay requires Administrator mode (ETW)",
+            );
+        }
+        let want_etw = wants_frame_metrics && self.monitor.hw.is_elevated;
         self.fps_monitor.set_enabled(want_etw, active_pid);
+        if let Some(err) = self.fps_monitor.take_error() {
+            self.log("warn", format!("ETW FPS collector: {err}"));
+        }
         let fm = self.fps_monitor.sample();
         snap.fps = fm.fps;
         snap.fps_1_low = fm.fps_1_low;
+        snap.fps_0_1_low = fm.fps_0_1_low;
         snap.frametime_ms = fm.frametime_ms;
         snap.render_latency_ms = fm.render_latency_ms;
         snap.input_latency_ms = fm.input_latency_ms;
+        snap.stutter_count = fm.stutter_count;
+        snap.present_mode = fm.present_mode;
+        snap.recent_frametimes_ms = fm.recent_frametimes_ms;
+        snap.recent_ft_len = fm.recent_ft_len;
 
-        let want_ping = ov_vis && m.network_ping;
         self.ping_monitor.set_enabled(want_ping, &self.config.overlay.ping_host);
         snap.network_ping_ms = if want_ping { self.ping_monitor.current_ms() } else { None };
 
-        // 4. Push sparkline history
+        // 4. Push sparkline history & record active gaming session telemetry
+        if let Some(ref mut sess) = self.active_session {
+            sess.record_tick(&snap, self.gaming_mode_active, self.current_effective_cap_mhz);
+        }
         self.history.push_back(HistoryPoint {
             cpu_mhz: snap.effective_cpu_mhz,
-            gpu_temp: if snap.gpu_available { snap.gpu_temp_c } else { 0 },
+            gpu_temp: if snap.gpu_temp_available { snap.gpu_temp_c } else { 0 },
         });
         while self.history.len() > 60 {
             self.history.pop_front();
         }
 
         // 5. Tray state & tooltip
+        let gpu_tag = if snap.gpu_temp_available {
+            format!(" | {}°C", snap.gpu_temp_c)
+        } else if snap.gpu_available {
+            format!(" | GPU {}%", snap.gpu_util_pct)
+        } else {
+            String::new()
+        };
         let (visual, tooltip) = if snap.is_throttling {
             (
                 TrayVisualState::ThermalGuard,
-                format!(
-                    "FrameGuardia — HOT ({} MHz | {}°C)",
-                    snap.effective_cpu_mhz, snap.gpu_temp_c
-                ),
+                format!("FrameGuardia — HOT ({} MHz{gpu_tag})", snap.effective_cpu_mhz),
             )
         } else if self.gaming_mode_active {
             let label = snap
@@ -466,18 +654,12 @@ impl FrameGuardiaEngine {
                 .unwrap_or("Gaming");
             (
                 TrayVisualState::ActiveCool,
-                format!(
-                    "FrameGuardia — {label} ({} MHz | {}°C)",
-                    snap.effective_cpu_mhz, snap.gpu_temp_c
-                ),
+                format!("FrameGuardia — {label} ({} MHz{gpu_tag})", snap.effective_cpu_mhz),
             )
         } else {
             (
                 TrayVisualState::Standby,
-                format!(
-                    "FrameGuardia — Standby ({} MHz | {}°C)",
-                    snap.effective_cpu_mhz, snap.gpu_temp_c
-                ),
+                format!("FrameGuardia — Standby ({} MHz{gpu_tag})", snap.effective_cpu_mhz),
             )
         };
 
@@ -505,6 +687,16 @@ impl FrameGuardiaEngine {
         }
         self.gaming_mode_active = true;
         self.current_effective_cap_mhz = target_mhz;
+
+        // 0. Commit Crash-Safe Write-Ahead Session Journal BEFORE altering power plans / caps
+        let journal = SessionJournal::capture(
+            &self.power,
+            self.last_snapshot.active_game.as_ref().map(|g| g.name.clone()),
+            self.config.timer_resolution_boost,
+        );
+        if let Err(err) = journal.commit() {
+            self.log("warn", format!("Session journal commit warning: {err}"));
+        }
 
         // 1. Power Plan, Core Unparking & Hybrid P-Core Scheduling
         if self.config.auto_switch_power_plan {
@@ -565,21 +757,37 @@ impl FrameGuardiaEngine {
     }
 
     fn boost_active_game(&mut self, pid: u32, active_exe: Option<&str>) {
+        let prof_core_mode = self
+            .active_profile_id
+            .as_deref()
+            .and_then(|id| self.config.games.iter().find(|g| g.id == id))
+            .map(|p| p.core_mode)
+            .unwrap_or(CoreMode::Auto);
+        let pin_preferred = match prof_core_mode {
+            CoreMode::Auto => self.config.pcore_pin_game,
+            CoreMode::PreferredCores => true,
+            CoreMode::AllCores => false,
+        };
         match self.booster.boost_game(
             pid,
             self.config.auto_boost_game_priority,
-            self.config.pcore_pin_game,
+            pin_preferred,
         ) {
             BoostOutcome::Boosted {
                 priority_high,
                 pcore_pinned,
+                used_cpu_sets,
             } => {
                 let mut parts = Vec::new();
                 if priority_high {
-                    parts.push("HIGH Priority");
+                    parts.push("HIGH Priority".to_string());
                 }
                 if pcore_pinned {
-                    parts.push("P-Core Affinity");
+                    if used_cpu_sets {
+                        parts.push(self.booster.steering_label().to_string());
+                    } else {
+                        parts.push("P-Core Affinity".to_string());
+                    }
                 }
                 self.log("ok", format!("Game PID {pid} boosted → {}", parts.join(" + ")));
             }
@@ -666,6 +874,7 @@ impl FrameGuardiaEngine {
         if let Some(msg) = self.power.restore_previous() {
             self.log("info", msg);
         }
+        SessionJournal::clear();
         let n = self.tamer.restore_all();
         if n > 0 {
             self.log("info", format!("Restored priority, I/O & EcoQoS of {n} background process(es)"));
@@ -756,6 +965,7 @@ impl FrameGuardiaEngine {
                     executables: vec![clean_exe.clone()],
                     target_cpu_mhz,
                     gpu_hot_threshold_c: None,
+                    core_mode: CoreMode::Auto,
                     enabled: true,
                     builtin: false,
                 },
@@ -782,10 +992,18 @@ impl FrameGuardiaEngine {
     }
 
     pub fn cycle_game_cap(&mut self, id: &str) {
-        const CAPS: &[Option<u32>] = &[None, Some(2700), Some(2900), Some(3100), Some(3400), Some(3800)];
+        let scale = self.cpu_scale();
+        let caps: [Option<u32>; 6] = [
+            None,
+            Some(scale.presets[0].0),
+            Some(scale.presets[1].0),
+            Some(scale.presets[2].0),
+            Some(scale.presets[3].0),
+            Some(0),
+        ];
         if let Some(g) = self.config.games.iter_mut().find(|g| g.id == id) {
-            let idx = CAPS.iter().position(|&c| c == g.target_cpu_mhz).unwrap_or(0);
-            g.target_cpu_mhz = CAPS[(idx + 1) % CAPS.len()];
+            let idx = caps.iter().position(|&c| c == g.target_cpu_mhz).unwrap_or(0);
+            g.target_cpu_mhz = caps[(idx + 1) % caps.len()];
             let cap_str = g
                 .target_cpu_mhz
                 .map(format_mhz)
@@ -844,6 +1062,15 @@ impl FrameGuardiaEngine {
         let _ = self.config.save();
     }
 
+    pub fn cycle_game_core_mode(&mut self, id: &str) {
+        if let Some(g) = self.config.games.iter_mut().find(|g| g.id == id) {
+            g.core_mode = g.core_mode.next();
+            let msg = format!("{} CPU Core Mode → {}", g.name, g.core_mode.label());
+            let _ = self.config.save();
+            self.log("info", msg);
+        }
+    }
+
     pub fn shutdown_cleanly(&mut self) {
         self.fps_monitor.stop();
         self.ping_monitor.stop();
@@ -852,12 +1079,13 @@ impl FrameGuardiaEngine {
             self.deactivate_gaming_mode();
         } else {
             let _ = self.power.set_timer_resolution_boost(false);
+            SessionJournal::clear();
         }
     }
 }
 
 pub fn format_mhz(mhz: u32) -> String {
-    if mhz == 0 || mhz >= 3800 {
+    if mhz == 0 || mhz >= 6500 {
         "Uncapped".to_string()
     } else {
         format!("{mhz} MHz")
