@@ -70,6 +70,7 @@ pub struct FrameGuardiaEngine {
     pub autostart_enabled: bool,
     was_game_running: bool,
     etw_admin_warned: bool,
+    etw_error_logged: Option<String>,
     active_profile_id: Option<String>,
     active_game_exe: Option<String>,
     last_step_down: Option<Instant>,
@@ -118,6 +119,7 @@ impl FrameGuardiaEngine {
             autostart_enabled,
             was_game_running: false,
             etw_admin_warned: false,
+            etw_error_logged: None,
             active_profile_id: None,
             active_game_exe: None,
             last_step_down: None,
@@ -488,6 +490,21 @@ impl FrameGuardiaEngine {
         next
     }
 
+    /// Log ETW collector errors once per distinct failure streak (retries run every 5s
+    /// and would otherwise flood activity.log with identical WARN lines).
+    fn drain_fps_error(&mut self) {
+        if self.fps_monitor.healthy() {
+            self.etw_error_logged = None;
+            return;
+        }
+        if let Some(err) = self.fps_monitor.take_error() {
+            if self.etw_error_logged.as_deref() != Some(err.as_str()) {
+                self.etw_error_logged = Some(err.clone());
+                self.log("warn", format!("ETW FPS collector: {err}"));
+            }
+        }
+    }
+
     pub fn sync_overlay_collectors(&mut self) {
         let ov_vis = self.should_show_overlay();
         let game_running = self.last_snapshot.active_game.is_some();
@@ -515,9 +532,7 @@ impl FrameGuardiaEngine {
         let want_etw = needs_etw && self.monitor.hw.is_elevated;
         let game_pid = self.last_snapshot.active_game.as_ref().map(|g| g.pid);
         self.fps_monitor.set_enabled(want_etw, game_pid);
-        if let Some(err) = self.fps_monitor.take_error() {
-            self.log("warn", format!("ETW FPS collector: {err}"));
-        }
+        self.drain_fps_error();
 
         self.ping_monitor.set_enabled(want_ping, &self.config.overlay.ping_host);
     }
@@ -797,9 +812,7 @@ impl FrameGuardiaEngine {
         }
         let want_etw = needs_etw && self.monitor.hw.is_elevated;
         self.fps_monitor.set_enabled(want_etw, active_pid);
-        if let Some(err) = self.fps_monitor.take_error() {
-            self.log("warn", format!("ETW FPS collector: {err}"));
-        }
+        self.drain_fps_error();
         let fm = self.fps_monitor.sample();
         snap.fps = fm.fps;
         snap.fps_1_low = fm.fps_1_low;

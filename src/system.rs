@@ -1071,7 +1071,7 @@ pub fn get_ram_gb() -> (f64, f64) {
     (0.0, 16.0)
 }
 
-fn enable_privilege(name: &str) -> bool {
+pub(crate) fn enable_privilege(name: &str) -> bool {
     unsafe {
         let mut token: HANDLE = std::ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) == 0 {

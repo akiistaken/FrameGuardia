@@ -63,7 +63,14 @@ const DXGKRNL_PRESENT_INFO: u16 = 184;
 const DXGKRNL_MMIO_FLIP_MPO: u16 = 259;
 const DXGKRNL_MMIO_FLIP_MPO2: u16 = 260;
 
-const SESSION_NAME: &str = "FrameGuardia_DXGI_FPS";
+const LEGACY_SESSION_NAME: &str = "FrameGuardia_DXGI_FPS";
+
+/// Per-process ETW session name. A fixed name collides with an orphaned session left behind
+/// by a killed/crashed earlier instance (StartTraceW then fails with ERROR_ACCESS_DENIED /
+/// ERROR_ALREADY_EXISTS forever), so suffix our PID.
+fn session_name() -> String {
+    format!("{LEGACY_SESSION_NAME}_{}", OWN_PID.load(Ordering::Relaxed))
+}
 const RING_CAP: usize = 1024;
 const LOW_1PCT_WINDOW: usize = 256;
 const LOW_0_1PCT_WINDOW: usize = 1024;
@@ -550,6 +557,11 @@ impl FpsMonitor {
         }
     }
 
+    /// True once the ETW session is actually created and consuming.
+    pub fn healthy(&self) -> bool {
+        self.active && SESSION_HANDLE_VAL.load(Ordering::Relaxed) != 0
+    }
+
     /// Returns any ETW startup/runtime error reported by the background thread (cleared on read).
     pub fn take_error(&mut self) -> Option<String> {
         LAST_ERROR.lock().ok().and_then(|mut g| g.take())
@@ -639,6 +651,8 @@ impl FpsMonitor {
         }
         self.last_start_attempt = Some(Instant::now());
         stop_etw_session();
+        // Best-effort cleanup of a fixed-name orphan left by a dead pre-per-PID instance.
+        stop_etw_session_named(LEGACY_SESSION_NAME);
         if let Ok(mut st) = FRAME_STATE.lock() {
             st.reset_all(TARGET_PID.load(Ordering::Relaxed));
         }
@@ -712,12 +726,16 @@ fn foreground_pid() -> u32 {
     }
 }
 
-fn session_wide() -> Vec<u16> {
-    SESSION_NAME.encode_utf16().chain(std::iter::once(0)).collect()
+fn wide_of(name: &str) -> Vec<u16> {
+    name.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn alloc_properties_buffer() -> (Vec<u8>, usize) {
-    let name_bytes = (SESSION_NAME.len() + 1) * 2;
+fn session_wide() -> Vec<u16> {
+    wide_of(&session_name())
+}
+
+fn alloc_properties_buffer(name: &str) -> (Vec<u8>, usize) {
+    let name_bytes = (name.len() + 1) * 2;
     let header_size = std::mem::size_of::<EVENT_TRACE_PROPERTIES>();
     let total = header_size + name_bytes + 16;
     let mut buf = vec![0u8; total];
@@ -731,12 +749,23 @@ fn alloc_properties_buffer() -> (Vec<u8>, usize) {
     props.MaximumBuffers = 0;
     props.FlushTimer = 1;
     props.LoggerNameOffset = header_size as u32;
+    // Copy the logger name into the buffer at LoggerNameOffset (documented layout;
+    // previously that offset pointed at zeroed bytes).
+    for (i, u) in name.encode_utf16().chain(std::iter::once(0)).enumerate() {
+        unsafe {
+            *(buf.as_mut_ptr().add(header_size + i * 2) as *mut u16) = u;
+        }
+    }
     (buf, header_size)
 }
 
 fn stop_etw_session() {
-    let wide = session_wide();
-    let (mut buf, _) = alloc_properties_buffer();
+    stop_etw_session_named(&session_name());
+}
+
+fn stop_etw_session_named(name: &str) {
+    let wide = wide_of(name);
+    let (mut buf, _) = alloc_properties_buffer(name);
     unsafe {
         let props = buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES;
         let _ = ControlTraceW(
@@ -1007,8 +1036,11 @@ fn apply_etw_providers(session: CONTROLTRACE_HANDLE, pid: u32) -> Result<(), Str
 }
 
 fn run_etw_consumer() -> Result<(), String> {
+    // Creating a real-time ETW session requires SeSystemProfilePrivilege, which is
+    // present but disabled by default even in an elevated token.
+    let _ = crate::system::enable_privilege("SeSystemProfilePrivilege");
     let mut wide = session_wide();
-    let (mut buf, _) = alloc_properties_buffer();
+    let (mut buf, _) = alloc_properties_buffer(&session_name());
     let mut session_handle = CONTROLTRACE_HANDLE { Value: 0 };
 
     unsafe {
@@ -1016,7 +1048,7 @@ fn run_etw_consumer() -> Result<(), String> {
         let mut st = StartTraceW(&mut session_handle, wide.as_ptr(), props);
         if st == ERROR_ALREADY_EXISTS {
             stop_etw_session();
-            let (mut retry_buf, _) = alloc_properties_buffer();
+            let (mut retry_buf, _) = alloc_properties_buffer(&session_name());
             st = StartTraceW(
                 &mut session_handle,
                 wide.as_ptr(),
