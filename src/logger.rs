@@ -37,7 +37,10 @@ impl RollingLogger {
 
     pub fn write_session_banner(&mut self, version: &str) {
         let ts = local_ymd_hms();
-        let line = format!("\n=== FrameGuardia v{version} started at {ts} ===\n");
+        let exe = std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "?".into());
+        let line = format!("\n=== FrameGuardia v{version} started at {ts} · {exe} ===\n");
         self.append_raw(&line);
     }
 

@@ -69,6 +69,7 @@ pub struct FrameGuardiaEngine {
     pub current_effective_cap_mhz: u32,
     pub autostart_enabled: bool,
     was_game_running: bool,
+    game_absent_since: Option<Instant>,
     etw_admin_warned: bool,
     etw_error_logged: Option<String>,
     active_profile_id: Option<String>,
@@ -118,6 +119,7 @@ impl FrameGuardiaEngine {
             current_effective_cap_mhz: target_mhz,
             autostart_enabled,
             was_game_running: false,
+            game_absent_since: None,
             etw_admin_warned: false,
             etw_error_logged: None,
             active_profile_id: None,
@@ -142,11 +144,12 @@ impl FrameGuardiaEngine {
         engine.log(
             "info",
             format!(
-                "FrameGuardia v{} ready ({} mode · {}) · {} profiles",
+                "FrameGuardia v{} ready ({} mode · {}) · {} profiles · build {}",
                 env!("CARGO_PKG_VERSION"),
                 if engine.monitor.hw.is_elevated { "Admin" } else { "Standard" },
                 engine.booster.topology_label(),
-                engine.config.games.len()
+                engine.config.games.len(),
+                option_env!("FG_GIT_HASH").unwrap_or("nogit")
             ),
         );
         engine.log(
@@ -558,6 +561,9 @@ impl FrameGuardiaEngine {
         }
 
         // 1. Game launch / exit transitions
+        if game_running {
+            self.game_absent_since = None;
+        }
         if game_running && !self.was_game_running {
             self.was_game_running = true;
             self.active_profile_id = matched_profile_id.clone();
@@ -630,6 +636,18 @@ impl FrameGuardiaEngine {
                 });
             }
         } else if !game_running && self.was_game_running {
+            // Debounce brief absences: some launchers hand off stub -> real renderer
+            // with a ~10s gap where no matching process exists yet (e.g. Apex).
+            // Only finalize/deactivate once the game has stayed gone for 15s, so the
+            // handoff takes the exe-changed path instead of a full close/reopen flap.
+            let absent_for = self
+                .game_absent_since
+                .get_or_insert_with(Instant::now)
+                .elapsed();
+            if absent_for < std::time::Duration::from_secs(15) {
+                // Still within grace window: keep session + gaming mode alive.
+            } else {
+            self.game_absent_since = None;
             self.was_game_running = false;
             self.active_profile_id = None;
             self.active_game_exe = None;
@@ -645,6 +663,7 @@ impl FrameGuardiaEngine {
                 self.deactivate_gaming_mode();
             } else {
                 self.booster.restore();
+            }
             }
         } else if game_running && self.gaming_mode_active {
             // If the active executable switched (e.g., stub -> main game renderer), update profile & session cleanly
@@ -1095,10 +1114,12 @@ impl FrameGuardiaEngine {
     pub fn toggle_manual_gaming_mode(&mut self) -> Option<ToastPayload> {
         if self.gaming_mode_active {
             self.manual_override = false;
+            self.log("info", "Gaming Mode manually disabled — optimizations off until next game launch (session recording continues)");
             self.deactivate_gaming_mode();
             None
         } else {
             self.manual_override = true;
+            self.log("info", "Gaming Mode manually enabled");
             let target = self.effective_desired_cap(None, self.last_snapshot.on_ac_power);
             let pid = self.last_snapshot.active_game.as_ref().map(|g| g.pid);
             let exe = self.last_snapshot.active_game.as_ref().map(|g| g.exe.clone());
